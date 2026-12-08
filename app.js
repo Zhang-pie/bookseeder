@@ -2864,7 +2864,7 @@ function renderSettingsSummary() {
 
 /* ---------------- 设置弹窗 ---------------- */
 
-const SET_TABS = ['site', 'torrent', 'lsky'];
+const SET_TABS = ['site', 'torrent', 'lsky', 'douban'];
 
 function showSettingsTab(name) {
   const tab = SET_TABS.includes(name) ? name : 'site';
@@ -3204,6 +3204,128 @@ async function lskyTest() {
     renderSettingsSummary();
   }
 }
+
+
+/* ---------------- 豆瓣登录态（Cookie） ----------------
+ *
+ * 豆瓣对「异常 IP」会 302 到 sec.douban.com 并提示「有异常请求从你的 IP 发出」，
+ * 不带登录态抓什么都失败。这里两条路：
+ *   1. 点「用浏览器登录豆瓣」→ 本地服务拉起一个独立 Chrome/Edge → 用户登录一次
+ *      → 通过 CDP 把 douban.com 的 cookie 读回来（不用碰 F12）
+ *   2. 自己从浏览器复制 Cookie 粘进来
+ * 拿到的 cookie 存在 localStorage，proxyFetch 每次请求都带上（X-Lyclub-Cookie）。
+ */
+
+const DB_LOGIN = { timer: 0, busy: false, deadline: 0 };
+
+function setDoubanState(text, kind) {
+  const el = $('doubanState');
+  if (!el) return;
+  el.textContent = text || '';
+  /* kind: true/'err' 红字；'wait' 灰字（正在等登录）；默认绿字（成功） */
+  const cls = (kind === true || kind === 'err') ? ' err' : (kind === 'wait' ? '' : (text ? ' ok' : ''));
+  el.className = 'lsky-state' + cls;
+}
+
+function doubanStateSummary() {
+  const ck = doubanCookie();
+  if (!ck) return '未导入 Cookie（豆瓣要求登录时会抓不到）';
+  const logged = /dbcl2=/.test(ck);
+  return logged
+    ? `已导入登录态 Cookie（${ck.split(';').filter(Boolean).length} 项）`
+    : '已导入 Cookie，但里面没有 dbcl2：可能没登录，抓取仍会被拦';
+}
+
+async function dbApi(action) {
+  const r = await fetch('/api/douban-login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: action })
+  });
+  let j = null;
+  try { j = await r.json(); } catch (e) { j = null; }
+  if (!r.ok || !j) throw new Error(`本地服务没有响应（HTTP ${r.status}）：用「启动」脚本或 exe 打开才能自动导入`);
+  return j;
+}
+
+function stopDoubanPoll() {
+  if (DB_LOGIN.timer) clearTimeout(DB_LOGIN.timer);
+  DB_LOGIN.timer = 0;
+  DB_LOGIN.busy = false;
+  const b = $('btnDbLogin');
+  if (b) { b.disabled = false; b.textContent = '用浏览器登录豆瓣，自动导入 Cookie'; }
+}
+
+async function doubanLoginFlow() {
+  if (DB_LOGIN.busy) return;
+  if (!/^https?:/i.test(location.protocol)) {
+    toast('自动导入 Cookie 需要本地服务，请用「启动」脚本或 exe 打开', 'warn');
+    return;
+  }
+  DB_LOGIN.busy = true;
+  const btn = $('btnDbLogin');
+  if (btn) { btn.disabled = true; btn.textContent = '等待登录…'; }
+  try {
+    const j = await dbApi('start');
+    if (!j.ok) throw new Error(j.error || '启动浏览器失败');
+    setDoubanState('已打开豆瓣登录窗口：登录完成后会自动导入（也可以登录后点「测试豆瓣连接」）', 'wait');
+    DB_LOGIN.deadline = Date.now() + 5 * 60 * 1000;
+    pollDoubanLogin();
+  } catch (e) {
+    stopDoubanPoll();
+    setDoubanState('失败：' + (e.message || e), true);
+    toast('自动导入 Cookie 失败：' + (e.message || e), 'err');
+  }
+}
+
+async function pollDoubanLogin() {
+  if (!DB_LOGIN.busy) return;
+  if (Date.now() > DB_LOGIN.deadline) {
+    stopDoubanPoll();
+    setDoubanState('等了 5 分钟还没读到登录态：登录后再点一次「用浏览器登录豆瓣」，或手动粘贴 Cookie', true);
+    return;
+  }
+  try {
+    const j = await dbApi('poll');
+    if (j.ok && j.logged && j.cookie) {
+      setDoubanCookie(j.cookie);
+      stopDoubanPoll();
+      if ($('setDoubanCookie')) $('setDoubanCookie').value = j.cookie;
+      doubanBlockNotified = false;
+      setDoubanState('已导入登录态 Cookie（' + j.count + ' 项），现在可以抓豆瓣了');
+      updatePgBadge();
+      toast('豆瓣 Cookie 已导入，可以抓简介了', 'ok');
+      return;
+    }
+    if (j.ok && !j.logged) setDoubanState('已连上登录窗口，还没读到登录态：请在那个窗口里完成登录（扫码或账号）…', 'wait');
+    else if (j.waiting) setDoubanState('浏览器正在启动…', 'wait');
+    else if (j.error) setDoubanState('读取失败：' + j.error, true);
+  } catch (e) {
+    /* 轮询期间偶发失败不打断，下一轮再说 */
+  }
+  DB_LOGIN.timer = setTimeout(pollDoubanLogin, 1800);
+}
+
+async function doubanTest() {
+  const btn = $('btnDbTest');
+  const ck = doubanCookie();
+  if (btn) btn.disabled = true;
+  setDoubanState('正在试抓豆瓣条目…', 'wait');
+  try {
+    const html = await proxyFetch('https://book.douban.com/subject/3011123/');
+    if (/v:itemreviewed|subject\//.test(html)) {
+      setDoubanState(ck ? '抓取正常（用的是你导入的 Cookie）' : '抓取正常（没带 Cookie 也能通，说明当前 IP 没被拦）');
+      toast('豆瓣抓取正常', 'ok');
+    } else {
+      setDoubanState('抓回来的不是条目页，可能被重定向了', true);
+    }
+  } catch (e) {
+    setDoubanState('抓取失败：' + (e.message || e), true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 
 
 /* ---------------- SHA-1 / Bencode ---------------- */
@@ -5043,6 +5165,15 @@ function bind() {
   bindSetting('setLskyApi', 'lskyApi');
   bindSetting('setLskyToken', 'lskyToken');
   $('btnLskyTest').addEventListener('click', lskyTest);
+  $('btnDbLogin').addEventListener('click', doubanLoginFlow);
+  $('btnDbTest').addEventListener('click', doubanTest);
+  const onCookieEdit = () => {
+    setDoubanCookie($('setDoubanCookie').value);
+    setDoubanState(doubanStateSummary());
+    updatePgBadge();
+  };
+  $('setDoubanCookie').addEventListener('input', onCookieEdit);
+  $('setDoubanCookie').addEventListener('change', onCookieEdit);
   $('setPiece').addEventListener('change', () => { S.settings.piece = Number($('setPiece').value); saveSettings(); renderSettingsSummary(); });
   $('setRootName').addEventListener('input', () => {
     S.settings.rootName = $('setRootName').value.trim();
@@ -5264,15 +5395,55 @@ function buildProxyUrl(target) {
   return '/api/proxy?url=' + encodeURIComponent(target);
 }
 
+/* 豆瓣 Cookie：豆瓣会把「异常 IP」的请求跳到 sec.douban.com 要求登录，
+   带上登录态（dbcl2）一般就能放行。只存本机 localStorage，不写种子、不随进度导出。 */
+const DOUBAN_CK_KEY = 'lyclub.doubanCookie.v1';
+
+function doubanCookie() {
+  try { return String(localStorage.getItem(DOUBAN_CK_KEY) || '').trim(); } catch (e) { return ''; }
+}
+
+function setDoubanCookie(v) {
+  try {
+    /* 有人会连「Cookie:」前缀一起复制，也常带换行，这里统一清一下 */
+    const s = String(v || '')
+      .replace(/^\s*cookie\s*:\s*/i, '')
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    if (s) localStorage.setItem(DOUBAN_CK_KEY, s);
+    else localStorage.removeItem(DOUBAN_CK_KEY);
+  } catch (e) { /* 隐私模式写不进去就算了 */ }
+}
+
+/* 豆瓣风控时只提示一次，别在批量抓取里刷屏 */
+let doubanBlockNotified = false;
+
+function markDoubanBlocked(msg) {
+  if (doubanBlockNotified) return;
+  doubanBlockNotified = true;
+  setTimeout(() => { doubanBlockNotified = false; }, 20000);
+  toast(msg, 'err');
+}
+
 async function proxyFetch(target) {
   const ctl = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = ctl ? setTimeout(() => ctl.abort(), 25000) : 0;
   try {
-    const r = await fetch(buildProxyUrl(target), {
-      cache: 'no-store',
-      signal: ctl ? ctl.signal : undefined
-    });
-    if (!r.ok) throw new Error(`抓取失败（HTTP ${r.status}）`);
+    const ck = doubanCookie();
+    const opt = { cache: 'no-store', signal: ctl ? ctl.signal : undefined };
+    if (ck) opt.headers = { 'X-Lyclub-Cookie': ck };
+    const r = await fetch(buildProxyUrl(target), opt);
+    if (!r.ok) {
+      /* 本地服务会把「豆瓣要求登录」当 JSON 报回来，原样带出去，用户才知道该做什么 */
+      let j = null;
+      try { j = await r.json(); } catch (e) { j = null; }
+      if (j && j.code === 'DOUBAN_LOGIN') {
+        markDoubanBlocked(j.error || '豆瓣要求登录验证');
+        throw new Error(j.error || '豆瓣要求登录验证');
+      }
+      throw new Error((j && j.error) || `抓取失败（HTTP ${r.status}）`);
+    }
     return await r.text();
   } finally {
     if (timer) clearTimeout(timer);
@@ -5578,8 +5749,12 @@ function updatePgBadge() {
   const b = $('pgBadge');
   if (!b) return;
   const via = S.bookProxy ? '本地服务' : (hasCorsProxy() ? '代理' : '');
-  b.textContent = via ? '就绪 · ' + via : '未启用';
+  const ck = /dbcl2=/.test(doubanCookie());
+  b.textContent = via ? '就绪 · ' + via + (ck ? ' · 豆瓣登录态' : '') : '未启用';
   b.className = 'pg-badge' + (via ? ' ok' : ' off');
+  b.title = '点这里打开「设置 → 豆瓣」：豆瓣要求登录时，在里面导入 Cookie';
+  b.style.cursor = 'pointer';
+  b.onclick = () => openSettings('douban');
 }
 
 function proxyHintHTML() {
@@ -6324,6 +6499,8 @@ function syncSettingsUI() {
   $('setLskyApi').value = st.lskyApi || '';
   $('setLskyToken').value = st.lskyToken || '';
   setLskyState(st.lskyApi && st.lskyToken ? '已配置，可点右侧按钮验证' : '未配置（不影响发种，只是封面会直接引用豆瓣原图）');
+  if ($('setDoubanCookie')) $('setDoubanCookie').value = doubanCookie();
+  setDoubanState(doubanStateSummary());
   $('setSkipNonBook').checked = !!st.skipNonBook;
   $('tplInput').value = st.template;
   updateTargetPreview();

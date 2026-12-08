@@ -651,6 +651,7 @@
         <button class="set-tab is-active" data-tab="site" role="tab">站点</button>
         <button class="set-tab" data-tab="torrent" role="tab">种子</button>
         <button class="set-tab" data-tab="lsky" role="tab">图床</button>
+        <button class="set-tab" data-tab="douban" role="tab">豆瓣</button>
       </div>
       <div class="set-pane" data-pane="site">
         <p class="set-desc">转载链接指向哪里、带上什么分类。脚本只认它内置的分类映射表，所以这里填的文字要和上传页下拉框里的一致。</p>
@@ -754,6 +755,27 @@
               <button class="btn small" id="btnLskyTest">测试并上传一张测试图</button>
               <span class="lsky-state" id="lskyState"></span>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="set-pane" data-pane="douban" hidden>
+        <p class="set-desc">抓简介走本机服务 + 豆瓣网页。豆瓣会把「异常 IP」的请求跳到登录页（提示「有异常请求从你的 IP 发出」），
+          这时抓取会失败 —— 换个网络，或者把浏览器的豆瓣登录态交给工具就行。</p>
+        <div class="form-grid">
+          <div class="field span-2">
+            <div class="host-test">
+              <button class="btn small primary" id="btnDbLogin">用浏览器登录豆瓣，自动导入 Cookie</button>
+              <button class="btn small" id="btnDbTest">测试豆瓣连接</button>
+              <span class="lsky-state" id="doubanState"></span>
+            </div>
+            <span class="help">第一个按钮会另开一个独立的浏览器窗口（不影响你日常用的浏览器），在里面登录一次豆瓣，
+              登录成功后 Cookie 会自动存到本机，之后抓取都带着它；窗口随手关掉即可，下次要换账号再点一次。</span>
+          </div>
+          <div class="field span-2">
+            <label>豆瓣 Cookie（也可以自己粘贴：浏览器 F12 → 网络 → 任一 douban 请求 → 请求头里的 Cookie）</label>
+            <textarea class="code-area" id="setDoubanCookie" rows="3" spellcheck="false" placeholder="bid=xxxx; dbcl2=&quot;1234567:abcdefg/hij&quot;; ck=xyz"></textarea>
+            <span class="help">只存在本机浏览器里，不写进种子、不随进度导出。失效了就重新导入一次；整段 Cookie 里有 <code>dbcl2=</code> 才算登录态。</span>
           </div>
         </div>
       </div>

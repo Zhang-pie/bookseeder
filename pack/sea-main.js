@@ -18,7 +18,7 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { exec, execSync } = require('child_process');
+const { exec, execSync, spawn } = require('child_process');
 
 /* ---------- 内嵌资源读取 ---------- */
 let getAsset = null;
@@ -176,24 +176,52 @@ function serveStatic(res, pathname) {
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 const ALLOW_DOUBAN = /(^|\.)(douban\.com|doubanio\.com)$/i;
 
-async function handleProxy(res, target) {
+async function handleProxy(req, res, target) {
   let u;
   try { u = new URL(target); } catch (e) { sendJSON(res, 400, { ok: false, error: 'URL 不合法' }); return; }
   if (!/^https?:$/.test(u.protocol) || !ALLOW_DOUBAN.test(u.hostname)) {
     sendJSON(res, 403, { ok: false, error: '只允许代理豆瓣域名' });
     return;
   }
+  /* 豆瓣对「异常 IP」会跳 sec.douban.com 要求登录。设了豆瓣 Cookie 就带上，
+     登录态一般能直接放行；没设也能看出到底是风控还是网络问题 */
+  const ck = String((req && req.headers && req.headers['x-lyclub-cookie']) || '').trim();
   const headers = {
     'User-Agent': UA,
     'Accept': 'text/html,application/json,application/xhtml+xml,*/*;q=0.8',
     'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.6',
     'Referer': 'https://book.douban.com/'
   };
+  if (ck) headers['Cookie'] = ck;
+
+  const blocked = (why) => {
+    sendJSON(res, 502, {
+      ok: false,
+      code: 'DOUBAN_LOGIN',
+      error: ck
+        ? '豆瓣还是要求验证（' + why + '）：Cookie 可能过期了，去「设置 → 豆瓣」重新导入一次；或者换个网络（手机热点）试试'
+        : '豆瓣要求登录验证（' + why + '）：在「设置 → 豆瓣」里点「用浏览器登录豆瓣，自动导入 Cookie」，或换个网络再抓'
+    });
+  };
+
   let lastErr = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const r = await fetch(u.href, { redirect: 'follow', headers, signal: AbortSignal.timeout(30000) });
+      const r = await fetch(u.href, { redirect: 'manual', headers, signal: AbortSignal.timeout(30000) });
+      /* 302 到 sec.douban.com = 被风控拦下，直接给出能执行的提示，不要把登录页当正文 */
+      if (r.status >= 300 && r.status < 400) {
+        const loc = r.headers.get('location') || '';
+        if (/sec\.douban\.com|accounts\.douban\.com/i.test(loc)) { blocked('HTTP ' + r.status); return; }
+        const next = loc ? new URL(loc, u.href).href : '';
+        if (next && ALLOW_DOUBAN.test(new URL(next).hostname) && attempt === 0) {
+          u = new URL(next);
+          continue;
+        }
+        blocked('HTTP ' + r.status);
+        return;
+      }
       const text = await r.text();
+      if (/sec\.douban\.com\/b\?r=|有异常请求从你的\s*IP\s*发出/.test(text)) { blocked('被判定为异常请求'); return; }
       res.writeHead(200, {
         'Content-Type': 'text/plain; charset=utf-8',
         'Access-Control-Allow-Origin': '*',
@@ -391,6 +419,158 @@ async function handleLsky(req, res) {
 }
 
 /* ---------- 路由 ---------- */
+/* ============================================================
+ * 豆瓣登录 → 取 Cookie
+ *
+ * 豆瓣对机房/异常 IP 会跳 sec.douban.com 要求登录，登录态（dbcl2）能放行。
+ * 让用户手动 F12 复制太麻烦，这里直接拉起一个独立的 Chrome/Edge 窗口：
+ *   1. POST {action:'start'}  起浏览器（独立 profile，不碰用户日常 cookie）
+ *   2. POST {action:'poll'}   通过 CDP 读这个浏览器的 douban.com cookie
+ *   3. POST {action:'stop'}   关掉这个浏览器
+ * 浏览器复用独立 profile，下次再登录不用重新扫码。
+ * ============================================================ */
+
+const DBL = {
+  child: null,
+  port: Number(process.env.LYCLUB_CDP_PORT || 9333),
+  profile: path.join(os.homedir(), '.lyclub', 'douban-profile'),
+  lastStart: 0
+};
+
+function findBrowser() {
+  const env = process.env;
+  const list = [
+    env.CHROME_PATH,
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium'
+  ].filter(Boolean);
+  for (const p of list) {
+    try { if (fs.existsSync(p)) return p; } catch (e) { /* 下一个 */ }
+  }
+  return '';
+}
+
+function killChild(c) {
+  if (!c || c.killed) return;
+  try {
+    if (process.platform === 'win32') exec(`taskkill /PID ${c.pid} /T /F`, () => {});
+    else c.kill('SIGTERM');
+  } catch (e) { /* 已经退了 */ }
+}
+
+function dbStart(res) {
+  try {
+    if (DBL.child && DBL.child.exitCode === null && (Date.now() - DBL.lastStart) < 30 * 60 * 1000) {
+      sendJSON(res, 200, { ok: true, already: true, port: DBL.port });
+      return;
+    }
+    const exe = findBrowser();
+    if (!exe) {
+      sendJSON(res, 200, { ok: false, error: '这台机器上没找到 Chrome / Edge，请手动粘贴 Cookie（设置页里有说明）' });
+      return;
+    }
+    try { fs.mkdirSync(DBL.profile, { recursive: true }); } catch (e) { /* 已存在 */ }
+    DBL.child = spawn(exe, [
+      '--remote-debugging-port=' + DBL.port,
+      '--remote-allow-origins=*',
+      '--user-data-dir=' + DBL.profile,
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--window-size=1180,900',
+      'https://accounts.douban.com/passport/login'
+    ], { detached: false, stdio: 'ignore' });
+    DBL.child.on('exit', () => { DBL.child = null; });
+    DBL.child.on('error', () => { DBL.child = null; });
+    DBL.lastStart = Date.now();
+    sendJSON(res, 200, { ok: true, port: DBL.port });
+  } catch (e) {
+    sendJSON(res, 500, { ok: false, error: '启动浏览器失败：' + (e && e.message ? e.message : e) });
+  }
+}
+
+/* 连一次 CDP，发一条命令，拿结果（用完就关，够用了） */
+function cdpOnce(wsUrl, method, params) {
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const ws = new WebSocket(wsUrl);
+    const finish = (err, val) => {
+      if (done) return;
+      done = true;
+      try { ws.close(); } catch (e) { /* 忽略 */ }
+      err ? reject(err) : resolve(val);
+    };
+    const timer = setTimeout(() => finish(new Error('浏览器没响应')), 6000);
+    ws.addEventListener('open', () => {
+      try { ws.send(JSON.stringify({ id: 1, method: method, params: params || {} })); } catch (e) { finish(e); }
+    });
+    ws.addEventListener('message', (ev) => {
+      let m = null;
+      try { m = JSON.parse(String(ev.data)); } catch (e) { return; }
+      if (!m || m.id !== 1) return;
+      clearTimeout(timer);
+      if (m.error) finish(new Error(m.error.message || 'CDP 报错'));
+      else finish(null, m.result);
+    });
+    ws.addEventListener('error', () => { clearTimeout(timer); finish(new Error('连不上浏览器调试端口')); });
+  });
+}
+
+async function dbPoll(res) {
+  const urls = ['https://www.douban.com/', 'https://book.douban.com/', 'https://accounts.douban.com/'];
+  try {
+    const r = await fetch(`http://127.0.0.1:${DBL.port}/json/list`, { signal: AbortSignal.timeout(2500) });
+    const list = await r.json();
+    const page = (list || []).find(t => t.type === 'page' && /douban\.com/i.test(t.url || ''))
+      || (list || []).find(t => t.type === 'page');
+    if (!page || !page.webSocketDebuggerUrl) {
+      sendJSON(res, 200, { ok: false, waiting: true, error: '还没连上浏览器，稍等一下再试' });
+      return;
+    }
+    const out = await cdpOnce(page.webSocketDebuggerUrl, 'Network.getCookies', { urls });
+    const cookies = (out && out.cookies) || [];
+    const douban = cookies.filter(c => /(^|\.)douban\.com$/i.test(String(c.domain || '')));
+    const str = douban.map(c => c.name + '=' + c.value).join('; ');
+    const logged = douban.some(c => c.name === 'dbcl2' && String(c.value || '').trim());
+    sendJSON(res, 200, {
+      ok: true,
+      logged: logged,
+      count: douban.length,
+      cookie: logged ? str : '',
+      error: logged ? '' : '这个浏览器里还没登录豆瓣：登录完成后再点一次「已登录，导入」'
+    });
+  } catch (e) {
+    const msg = (e && e.message) || String(e);
+    sendJSON(res, 200, {
+      ok: false,
+      waiting: /ECONNREFUSED|fetch failed|没响应|连不上/.test(msg),
+      error: /ECONNREFUSED|fetch failed/.test(msg) ? '浏览器还没起来，稍等一下再试' : msg
+    });
+  }
+}
+
+function handleDoubanLogin(req, res) {
+  readBody(req, 4096).then((body) => {
+    let o = {};
+    try { o = JSON.parse(body || '{}') || {}; } catch (e) { o = {}; }
+    const act = String(o.action || 'poll');
+    if (act === 'start') { dbStart(res); return; }
+    if (act === 'stop') {
+      killChild(DBL.child);
+      DBL.child = null;
+      sendJSON(res, 200, { ok: true });
+      return;
+    }
+    dbPoll(res);
+  }).catch((e) => sendJSON(res, 400, { ok: false, error: '请求体读不出来：' + (e && e.message ? e.message : e) }));
+}
+
 const server = http.createServer((req, res) => {
   let u;
   try { u = new URL(req.url, `http://${HOST}`); } catch (e) { notFound(res); return; }
@@ -398,7 +578,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Allow-Headers': 'Content-Type, X-Lyclub-Cookie',
       'Access-Control-Max-Age': '600'
     });
     res.end();
@@ -412,11 +592,16 @@ const server = http.createServer((req, res) => {
       });
       return;
     }
-    if (u.pathname === '/api/proxy') { handleProxy(res, u.searchParams.get('url') || ''); return; }
+    if (u.pathname === '/api/proxy') { handleProxy(req, res, u.searchParams.get('url') || ''); return; }
     if (u.pathname === '/api/img') { handleImage(res, u.searchParams.get('url') || ''); return; }
     if (u.pathname === '/api/lsky') {
       if (req.method !== 'POST') { sendJSON(res, 405, { ok: false, error: '只接受 POST' }); return; }
       handleLsky(req, res);
+      return;
+    }
+    if (u.pathname === '/api/douban-login') {
+      if (req.method !== 'POST') { sendJSON(res, 405, { ok: false, error: '只接受 POST' }); return; }
+      handleDoubanLogin(req, res);
       return;
     }
     serveStatic(res, u.pathname);
