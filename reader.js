@@ -1016,8 +1016,9 @@ function rdMobiBody(html, ctx) {
   return { html: out, chars: text.replace(/\u0001\d*\u0001/g, '').length, imgs, cut };
 }
 
-async function rdMobi(f, g) {
-  const buf = await f.file.arrayBuffer();
+/* 把 MOBI/AZW3 解成「记录表 + 正文文本」。阅读器和「识别分册」共用这一份，
+   省的同一套 HUFF/PalmDOC 逻辑写两遍、以后改一处漏一处。 */
+function rdMobiParse(buf) {
   const recs = rdPdbRec(buf);
   const r0 = recs.rec(0);
   if (r0.length < 24) throw new Error('不是有效的 MOBI/AZW3（记录头太短）');
@@ -1084,8 +1085,15 @@ async function rdMobi(f, g) {
   }
   text = text.replace(/\u0000/g, '');
 
+  return { recs, r0, exth, first: rdMobiFirstImage(r0), compression, version, text, note };
+}
+
+async function rdMobi(f, g) {
+  const buf = await f.file.arrayBuffer();
+  const P = rdMobiParse(buf);
+  const { recs, exth, first, compression, text, note } = P;
+
   /* 封面：MOBI 正文里通常只有一张封面页，单独提到最前面显示，正文里同一张跳过 */
-  const first = rdMobiFirstImage(r0);
   const cover = rdMobiCover(recs, first, exth);
   let coverHtml = '';
   if (cover) {
@@ -1281,8 +1289,69 @@ async function shotAllPdfGroups() {
   if (d) d.addEventListener('click', () => { if (S.activeGid) shotPdfGroup(S.activeGid); });
 })();
 
+/* ---------------- 从一个文件里认出「分册」 ----------------
+ *
+ * 套装书（「…（套装16册）」）本身就是一个文件装了十几本，发种时要把各册书名写进标题。
+ * 最可靠的线索是书自己的目录页：AZW3 开头通常有一页「目录 / Contents」，下面一行一本，
+ * 然后是正文。这里就按这个形状捞：找到目录标记 → 往后收连续短行 → 遇到版权页/正文章节停。
+ *
+ * 认不出来很正常（有的书目录是图片、或者用 01/02 代替书名），这时返回空数组，
+ * 让用户自己在抽屉里一行一行填。
+ */
+const RD_TOC_MARK = /(^|[\s　])(目\s*录|contents|table of contents)$/i;
+const RD_TOC_STOP = /^(cover|contents|目\s*录|图书在版编目|版\s*权|书名页|目录页|copyright|title page)$/i;
+const RD_CHAPTER = /^第[〇零一二三四五六七八九十百千0-9]{1,5}[章节回卷篇部]/;
+
+/* Kindle 的正文 HTML 拍平成「一行一段」，标签当分隔符，别把 <p>书名</p> 拼成一句 */
+function rdHtmlToLines(text) {
+  return text
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|h[1-6]|li|tr|td|th|section|blockquote|figure)>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .split(/[\r\n]+/)
+    .map(s => s.replace(/[ \t\u00a0]+/g, ' ').trim())
+    .filter(Boolean);
+}
+
+function rdGuessVolumes(text, opt) {
+  const o = opt || {};
+  const max = o.max || 64;
+  const lines = rdHtmlToLines(text);
+  let start = -1;
+  for (let i = 0; i < Math.min(lines.length, 6000); i++) {
+    if (RD_TOC_MARK.test(lines[i])) { start = i + 1; break; }
+  }
+  if (start < 0) return [];
+
+  const out = [];
+  for (let i = start; i < lines.length && out.length < max; i++) {
+    const s = lines[i];
+    if (/^\d{1,4}$/.test(s)) { if (out.length) break; continue; }        // 页码 / 章节编号
+    if (RD_TOC_STOP.test(s)) { if (out.length) break; continue; }
+    if (RD_CHAPTER.test(s)) { if (out.length) break; continue; }
+    if (s.length > 34) { if (out.length) break; continue; }              // 长句＝正文了
+    if (/^[\d\s.·、（）()]+$/.test(s)) { continue; }
+    if (out[out.length - 1] === s) continue;                             // 相邻重复（目录+书眉）
+    out.push(s);
+  }
+  /* 少于 2 条基本是误判（把正文里「目录」两个字当成了目录页） */
+  return out.length >= 2 ? out : [];
+}
+
+/* 给 app.js 用：读一个文件，猜它里面装了几本书 */
+async function rdDetectVolumes(file) {
+  const name = String((file && file.name) || '');
+  if (!/\.(azw3?|mobi|prc)$/i.test(name)) {
+    throw new Error('只有 AZW3 / MOBI 能自动认分册，EPUB/PDF 请手动填');
+  }
+  const buf = await file.arrayBuffer();
+  const P = rdMobiParse(buf);
+  return rdGuessVolumes(P.text);
+}
+
 /* 供 app.js 调用的入口 */
 window.openReader = openReader;
 window.rdClose = rdClose;
 window.shotPdfGroup = shotPdfGroup;
 window.shotAllPdfGroups = shotAllPdfGroups;
+window.rdDetectVolumes = rdDetectVolumes;

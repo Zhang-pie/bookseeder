@@ -584,7 +584,8 @@ const PROJ_NOTICE_KEY = 'lyclub.importedNotice';
 const PROJ_GROUP_FIELDS = [
   'id', 'name', 'fileIds', 'author', 'series', 'title', 'subtitle',
   'cover', 'coverHosted', 'book', 'intro', 'typeValue', 'edited', 'manual',
-  'publisher', 'deduped', 'pdfShot', 'published'
+  'publisher', 'deduped', 'pdfShot', 'published',
+  'setOn', 'setList', 'setMerge'      // 合集（一个文件装多本）的清单
 ];
 
 function bytesToBase64(u8) {
@@ -1503,6 +1504,140 @@ function autoIntro(g) {
   return `本包共收录 ${fs.length} 个电子书文件${author ? `，作者 ${author}` : ''}，包含 ${formats.join(' / ')} 格式，合计 ${fmtSize(size)}。`;
 }
 
+/* ---------------- 合集：一个文件里装了好几本 ----------------
+ *
+ * 亚马逊那种「…（套装16册）」文件，本身就是一个种子装了十几本书。
+ * 发种时三处要跟着变：
+ *   标题   各册书名用「 & 」连起来（站点标题一栏就能看全）
+ *   副标题 各册副标题用「 & 」连起来；没写副标题就用「作者 | 年 | 出版社 | 格式（共 N 册）」
+ *   简介   正文前加一段「本合集共 N 册」的清单，下载的人一眼看得出里面有几本
+ *
+ * 分册清单就存在 g.setList 里（一行一本），也支持「书名｜副标题」——
+ * 分隔符用全角竖线，因为站点副标题本身是半角 | 拼的。
+ */
+
+function setLinesOf(g) {
+  return String((g && g.setList) || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+}
+
+/* 「魍魉之匣（上）」「魍魉之匣（下）」这类分卷，合并选项开着时并成一条 */
+function mergeVolumes(items) {
+  const seen = new Set();
+  const out = [];
+  const base = s => s.replace(/[（(]\s*(上|中|下|一|二|三|四|五|六|七|八|九|十|\d{1,2})\s*[）)]\s*$/, '').trim();
+  items.forEach((it) => {
+    const b = base(it.title) || it.title;
+    if (seen.has(b)) return;
+    seen.add(b);
+    out.push({ title: b, sub: it.sub });
+  });
+  return out;
+}
+
+function setItemsOf(g) {
+  const items = setLinesOf(g).map((line) => {
+    const i = line.indexOf('｜');
+    if (i < 0) return { title: line, sub: '' };
+    return { title: line.slice(0, i).trim(), sub: line.slice(i + 1).trim() };
+  }).filter(it => it.title);
+  return (g && g.setMerge !== false) ? mergeVolumes(items) : items;
+}
+
+/* 合集生效条件：勾了「是合集」且清单里有东西 */
+function setItemsOn(g) {
+  return (g && g.setOn) ? setItemsOf(g) : [];
+}
+
+function setIntroBlock(g) {
+  const items = setItemsOn(g);
+  if (!items.length) return '';
+  const lines = items.map((it, i) => `${i + 1}. ${it.title}`);
+  return `[b]本合集共 ${items.length} 册[/b]\n${lines.join('\n')}`;
+}
+
+/* 把清单按 & 拼进标题 / 副标题 */
+function applySet(g, opts) {
+  const items = setItemsOn(g);
+  if (!g || !items.length) return false;
+  g.title = items.map(i => i.title).join(' & ');
+  const subs = items.map(i => i.sub).filter(Boolean);
+  if (subs.length) {
+    g.subtitle = subs.join(' & ');
+  } else {
+    let sub = autoSubtitle(g);
+    /* autoSubtitle 里多文件组会带「（3 个文件 / 12 MB）」，把册数并进同一个括号 */
+    sub = /（[^）]*）$/.test(sub)
+      ? sub.replace(/（([^）]*)）$/, `（$1，共 ${items.length} 册）`)
+      : `${sub}（共 ${items.length} 册）`;
+    g.subtitle = sub;
+  }
+  g.edited = true;
+  if (!opts || !opts.silent) {
+    const t = $('dTitle'), s = $('dSubtitle');
+    if (t) t.value = g.title;
+    if (s) s.value = g.subtitle;
+    if ($('drawerTitle')) $('drawerTitle').textContent = g.title || g.name;
+    if (g.torrent) g.torrent.filename = sanitizeName(g.title || g.name, 'ebook') + '.torrent';
+    updateDrawerPreview();
+    updateDrawerTorrent(g);
+    if (S.step === 3) renderTorrents();
+    if (S.step === 4) renderPublish();
+  }
+  return true;
+}
+
+/* 合集提示行：几册、标题多长、有没有超站点上限 */
+function updateSetNote() {
+  const el = $('dSetNote');
+  if (!el) return;
+  const g = groupById(S.activeGid);
+  if (!g) { el.textContent = ''; return; }
+  const items = setItemsOn(g);
+  if (!g.setOn) { el.textContent = '勾上以后，标题会变成「书A & 书B & …」'; return; }
+  if (!items.length) { el.textContent = '清单是空的：点「从正文目录识别」，或一行一本手动填'; return; }
+  const tLen = items.map(i => i.title).join(' & ').length;
+  const sLen = String(g.subtitle || '').length;
+  el.innerHTML = `已填 <b>${items.length}</b> 册 · 标题 <b>${tLen}</b> 字 · 副标题 <b>${sLen}</b> 字`
+    + (tLen > 180 ? ' · <b class="set-warn">标题偏长，站点可能截断</b>' : '');
+}
+
+/* 从正文目录认分册（只有 AZW3/MOBI 认得出） */
+async function detectSet(g) {
+  const { fs } = groupStats(g);
+  if (!fs.length) return;
+  const f = fs.find(x => /\.(azw3?|mobi|prc)$/i.test(x.name)) || fs[0];
+  if (!f.file) { toast('这个文件没接上，先重新选择文件夹', 'err'); return; }
+  const btn = $('btnSetDetect');
+  const label = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '识别中…'; }
+  try {
+    if (!window.rdDetectVolumes) throw new Error('阅读器脚本没加载，刷新一下页面');
+    const names = await window.rdDetectVolumes(f.file);
+    if (!names.length) {
+      toast('这本的目录认不出来（可能是图片目录或只有页码），手动填一下分册名', 'err');
+      return;
+    }
+    g.setOn = true;
+    g.setList = names.join('\n');
+    $('dSetOn').checked = true;
+    $('dSetBody').hidden = false;
+    $('dSetList').value = g.setList;
+    applySet(g);
+    updateSetNote();
+    renderGroups();
+    scheduleSave(300);
+    const merged = setItemsOf(g).length;
+    toast(`从正文目录认出 ${names.length} 册`
+      + (merged !== names.length ? `，把上下卷并成 ${merged} 册` : '')
+      + '，已按 & 填进标题和副标题', 'ok');
+  } catch (e) {
+    toast(e.message || '识别失败', 'err');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = label || '从正文目录识别'; }
+  }
+}
+
+
 /* 列表按标题排序：一包几百本书时，按体积排会显得很乱 */
 function sortGroups() {
   S.groups.sort((a, b) => {
@@ -1799,7 +1934,7 @@ function buildBbcode(g) {
     out = out.replace(re, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   }
 
-  /* 头部：封面 → PDF 清晰度参考（截图） → 模板正文 */
+  /* 头部：封面 → PDF 清晰度参考（截图） → 合集清单 → 模板正文 */
   const head = [];
   if (vars.cover) head.push('[img]' + vars.cover + '[/img]');
   if (g.pdfShot && g.pdfShot.url) {
@@ -1808,6 +1943,8 @@ function buildBbcode(g) {
     head.push('[b]清晰度参考 · 第 ' + pg + tot + ' 页[/b]');
     head.push('[img]' + hostUrlFix(g.pdfShot.url) + '[/img]');
   }
+  const setBlock = setIntroBlock(g);
+  if (setBlock) head.push(setBlock);
   if (head.length) out = (head.join('\n') + '\n\n' + out).trim();
   return out;
 }
@@ -3148,6 +3285,8 @@ function renderGroups() {
     }
     if (g.manual) sub += ' · 手动调整';
     else if (g.edited) sub += ' · 已手动调整';
+    const setN = setItemsOn(g).length;
+    if (setN) sub += ` · 合集 ${setN} 册`;
     const checked = S.selected.indexOf(g.id) >= 0;
     return `<tr data-gid="${g.id}" class="${checked ? 'is-checked' : ''}${isPublished(g) ? ' is-published' : ''}">
       <td class="check-cell"><input type="checkbox" class="g-check" data-gid="${g.id}" ${checked ? 'checked' : ''} aria-label="勾选分组"></td>
@@ -3333,11 +3472,16 @@ function openDrawer(gid) {
   $('dCover').value = g.cover;
   $('dIntro').value = g.intro;
   $('dType').value = g.typeValue || '';
+  $('dSetOn').checked = !!g.setOn;
+  $('dSetMerge').checked = g.setMerge !== false;
+  $('dSetList').value = g.setList || '';
+  $('dSetBody').hidden = !g.setOn;
   renderDrawerFiles(g);
   renderMoveTargets(g);
   updateCoverUI();
   updateDrawerShot(g);
   updateDrawerPreview();
+  updateSetNote();
   updateDrawerTorrent(g);
   resetPgPanel(g);
 
@@ -3947,6 +4091,57 @@ function bind() {
   bindDrawerField('dIntro', 'intro');
   bindDrawerField('dType', 'typeValue');
 
+  /* ---- 合集：勾选 / 清单 / 识别 / 合并 ---- */
+  $('dSetOn').addEventListener('change', () => {
+    const g = groupById(S.activeGid);
+    if (!g) return;
+    g.setOn = $('dSetOn').checked;
+    $('dSetBody').hidden = !g.setOn;
+    if (g.setOn) {
+      if (String(g.setList || '').trim()) applySet(g);
+      else detectSet(g);              // 一勾就先试着从正文目录认，省得手打
+    } else {
+      updateSetNote();
+      updateDrawerPreview();
+    }
+    renderGroups();
+    scheduleSave(400);
+  });
+
+  $('dSetMerge').addEventListener('change', () => {
+    const g = groupById(S.activeGid);
+    if (!g) return;
+    g.setMerge = $('dSetMerge').checked;
+    if (g.setOn) applySet(g);
+    updateSetNote();
+    renderGroups();
+    scheduleSave(400);
+  });
+
+  $('dSetList').addEventListener('change', () => {
+    const g = groupById(S.activeGid);
+    if (!g) return;
+    g.setList = $('dSetList').value;
+    if (g.setOn) applySet(g);         // 清单改完就同步到标题/副标题
+    updateSetNote();
+    renderGroups();
+    scheduleSave(400);
+  });
+
+  $('btnSetDetect').addEventListener('click', () => {
+    const g = groupById(S.activeGid);
+    if (g) detectSet(g);
+  });
+
+  $('btnSetApply').addEventListener('click', () => {
+    const g = groupById(S.activeGid);
+    if (!g) return;
+    const items = setItemsOn(g);
+    if (!items.length) { toast('先勾上「是合集」并填好分册清单', 'warn'); return; }
+    applySet(g);
+    scheduleSave(300);
+    toast(`已把 ${items.length} 册用 & 拼进标题和副标题`, 'ok');
+  });
   /* 改了书名 / 作者 / 分组名，查重用的关键词也跟着变 */
   ['dTitle', 'dAuthor', 'dName'].forEach((id) => {
     $(id).addEventListener('input', updateDedupUI);
@@ -4611,6 +4806,8 @@ function applyBookMeta(g, meta) {
   const intro = metaToIntro(meta, { includeTitle, includeAuthor });
   if (intro) g.intro = intro;
   g.subtitle = autoSubtitle(g);
+  /* 合集：豆瓣抓回来的是「整套」的标题，这里再用各册书名把它盖回去 */
+  if (setItemsOn(g).length) applySet(g, { silent: true });
   g.edited = true;
   /* book.title 存豆瓣原始书名（不带作者前缀），查重就用它去站点搜；
      tags 留着判断特别区的「类别」（小说文学 / 历史传记 / 经济管理…） */

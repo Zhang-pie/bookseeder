@@ -449,6 +449,24 @@
         <input type="text" id="dSeries">
       </div>
     </div>
+    <div class="field set-box">
+      <label class="set-toggle">
+        <input type="checkbox" id="dSetOn">
+        <span>这个文件是合集（一个文件里装了好几本）</span>
+      </label>
+      <div class="set-body" id="dSetBody" hidden>
+        <div class="set-tools">
+          <button class="btn small" id="btnSetDetect" title="读这本 AZW3/MOBI 的目录页，把各册书名捞出来">从正文目录识别</button>
+          <label class="set-merge"><input type="checkbox" id="dSetMerge" checked> （上）（下）等分卷合并成一条</label>
+        </div>
+        <textarea id="dSetList" rows="5" placeholder="一行一本，例如：&#10;姑获鸟之夏&#10;魍魉之匣（上）&#10;想单独写副标题就写「书名｜副标题」（全角竖线）"></textarea>
+        <div class="set-tools">
+          <button class="btn small primary" id="btnSetApply">用 &amp; 填进标题和副标题</button>
+          <span class="set-note" id="dSetNote"></span>
+        </div>
+      </div>
+      <span class="help">合集生效后：<b>标题</b>＝各册书名用 <b>&amp;</b> 连接，<b>副标题</b>＝各册副标题用 <b>&amp;</b> 连接（没写副标题就自动补「作者 | 年 | 出版社 | 格式（共 N 册）」），<b>简介</b>最上面会多一段「本合集共 N 册」的清单。清单存在进度里，导出/导入进度不会丢。</span>
+    </div>
     <div class="field">
       <label>封面图（放在简介最上面）</label>
       <div class="cover-row">
@@ -760,6 +778,12 @@
       想换版本，直接点列表里的另一本；对结果不满意可以点「重新填入」或改回手动编辑。</p>
       <p>另外两种用法：<b>豆瓣链接或 ID</b>（如 <code>https://book.douban.com/subject/1084336/</code> 或 <code>1084336</code>）直接取该书；<b>粘贴文本</b>把 PT-Gen 已生成好的一段贴进输入框，识别后点「填入本组」。</p>
       <p><b>标题与副标题按站点《电子书发布规范》生成</b>：标题是<b>中文名 + 外文名</b>（<code>哥伦布与大航海时代 The Life and Voyages of Christopher Columbus</code>），不再带「作者 - 」前缀；副标题是 <b>作者 | 出版年份 | 出版社 | 文件格式</b>（<code>[美]华盛顿·欧文 | 2020 | 中国友谊出版公司 | EPUB/MOBI/AZW3/PDF</code>），文件格式取自组内文件的扩展名，多个格式用 <code>/</code> 连接；没有抓豆瓣时只保留认得的字段（例如 <code>刘慈欣 | EPUB</code>）。</p>
+      <p><b>一个文件里装了好几本（套装/合集）怎么办：</b>编辑抽屉里勾上<b>「这个文件是合集」</b>，
+      点<b>「从正文目录识别」</b>——它会读这本 AZW3/MOBI 的目录页，把各册书名一行一行列出来（认不出来就自己一行一本填）。
+      勾了「（上）（下）等分卷合并成一条」时，<code>魍魉之匣（上）</code>＋<code>魍魉之匣（下）</code> 会并成一条。
+      合集会同时改三处：<b>标题</b>＝各册书名用 <code>&amp;</code> 连接（<code>姑获鸟之夏 &amp; 魍魉之匣 &amp; 狂骨之梦</code>）、
+      <b>副标题</b>＝各册副标题用 <code>&amp;</code> 连接（没单独写副标题时改成 <code>京极夏彦 | AZW3（共 9 册）</code>）、
+      <b>简介</b>最上面多一段「本合集共 N 册」的清单。想给某一册单独写副标题，就在清单里写 <code>书名｜副标题</code>（全角竖线）。</p>
       <p><b>查重：</b>点「查重」会用书名（优先豆瓣原始书名，没有就用主标题，并自动去掉尾部的「外文名」）在新标签页打开
       <code>pt.soulvoice.club/special.php</code> 的搜索结果，看这本书有没有人先发过。四个地方都能点：
       分组行内的<b>放大镜</b>（不开抽屉就能查）、抽屉顶部豆瓣面板的<b>「查重」</b>、<b>简介预览下面的「查重」</b>，以及<b>第 4 步每个发布卡片上的「查重」</b>。
