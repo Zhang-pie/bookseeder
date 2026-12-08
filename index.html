@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>聆音club拆书籍大包工具</title>
+<link rel="icon" type="image/png" href="logo.png">
+<script>
+  /* 在样式加载前定好主题，避免闪白 */
+  (function () {
+    try {
+      var saved = localStorage.getItem('lyclub.theme');
+      var theme = saved || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.documentElement.setAttribute('data-theme', theme);
+    } catch (e) {
+      document.documentElement.setAttribute('data-theme', 'light');
+    }
+  })();
+</script>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-logo"><img src="logo.png" alt="SoulVoice 聆音club"></div>
+      <div class="brand-text">
+        <h1>拆书籍大包工具</h1>
+        <p>Book Pack Splitter</p>
+      </div>
+    </div>
+
+    <nav class="steps" id="stepNav">
+      <button class="step is-active" data-step="1">
+        <span class="num">1</span>
+        <span class="label">导入文件</span>
+        <span class="hint" id="navHint1">未选择</span>
+      </button>
+      <button class="step" data-step="2">
+        <span class="num">2</span>
+        <span class="label">分类整理</span>
+        <span class="hint" id="navHint2">—</span>
+      </button>
+      <button class="step" data-step="3">
+        <span class="num">3</span>
+        <span class="label">生成种子</span>
+        <span class="hint" id="navHint3">—</span>
+      </button>
+      <button class="step" data-step="4">
+        <span class="num">4</span>
+        <span class="label">简介与发布</span>
+        <span class="hint" id="navHint4">—</span>
+      </button>
+    </nav>
+
+    <div class="side-foot">
+      <button class="link-btn" id="btnHelp">使用说明与做种要点</button>
+      <div class="mini-stat">
+        <span><b id="miniFiles">0</b> 个文件</span>
+        <span class="dot"></span>
+        <span><b id="miniGroups">0</b> 个分组</span>
+      </div>
+      <div class="mini-stat muted">本地运行 · 不上传任何文件</div>
+      <div class="mini-stat muted" id="buildTag" hidden></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="title-wrap">
+        <h2 id="pageTitle">导入电子书</h2>
+        <p id="pageSub">选择或拖入电子书文件夹，自动解析文件名并归类</p>
+      </div>
+      <div class="top-actions">
+        <button class="btn ghost theme-btn" id="btnTheme" title="切换深色 / 浅色主题" aria-label="切换深色或浅色主题">
+          <svg class="ic-moon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 13.2A8.4 8.4 0 0 1 10.8 3a8.4 8.4 0 1 0 10.2 10.2z"/></svg>
+          <svg class="ic-sun" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.2M12 19.2v2.2M4.4 4.4l1.6 1.6M18 18l1.6 1.6M2.6 12h2.2M19.2 12h2.2M4.4 19.6 6 18M18 6l1.6-1.6"/></svg>
+          <span class="theme-label">深色</span>
+        </button>
+        <button class="btn ghost" id="btnProgress" title="把当前包的发种进度导出成文件；也可以导入另一个包的进度">进度存档</button>
+        <button class="btn ghost" id="btnSiteSettings" title="站点、种子与图床设置">设置</button>
+        <button class="btn ghost danger-text" id="btnReset">清空</button>
+      </div>
+    </header>
+
+    <div class="content" id="content">
+
+      <!-- 刷新后需要重新指一下文件夹时的常驻提示（任何步骤都看得到） -->
+      <div class="need-files-bar" id="needFilesBar" hidden>
+        <span class="nf-text" id="needFilesText"></span>
+        <button class="btn small primary" id="btnReattachBar" type="button">重新选择文件夹</button>
+        <button class="btn small ghost" id="btnReattachAutoBar" type="button" hidden>用上次的目录</button>
+      </div>
+
+      <!-- STEP 1 -->
+      <section class="panel" id="panel-1">
+        <div class="dropzone" id="dropzone">
+          <div class="dz-icon">
+            <svg viewBox="0 0 48 48" width="46" height="46" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 12.5A3.5 3.5 0 0 1 11.5 9H20l4 4h12.5A3.5 3.5 0 0 1 40 16.5v19A3.5 3.5 0 0 1 36.5 39h-25A3.5 3.5 0 0 1 8 35.5z"/>
+              <path d="M8 17h32"/>
+              <path d="M24 28v-6m0 0-3 3m3-3 3 3"/>
+            </svg>
+          </div>
+          <h3>把电子书文件夹拖到这里</h3>
+          <p>也可以点击选择文件夹，支持 epub / mobi / azw3 / pdf / txt 等格式</p>
+          <div class="dz-actions">
+            <button class="btn primary" id="btnPickDir">选择文件夹</button>
+            <button class="btn" id="btnPickFiles">选择多个文件</button>
+          </div>
+          <div class="dz-note">要保留书名/子目录（种子里的层级），必须用<b>「选择文件夹」</b>或直接拖文件夹；
+            「选择多个文件」浏览器不给路径，种子只能平铺。</div>
+          <div class="dz-note">文件只在本机浏览器里读取，不会上传到任何服务器</div>
+          <div class="dz-note persist-note" id="persistNote" hidden></div>
+          <label class="check dz-check"><input type="checkbox" id="setSkipNonBook" checked> 只保留电子书相关格式（忽略封面图等；<b>info.txt</b> 始终排除）</label>
+          <input type="file" id="inputDir" webkitdirectory directory multiple hidden>
+          <input type="file" id="inputFiles" multiple hidden>
+        </div>
+
+        <div class="stat-row" id="fileStats" hidden>
+          <div class="stat-card">
+            <span class="stat-label">文件总数</span>
+            <span class="stat-value" id="statFiles">0</span>
+            <span class="stat-sub" id="statFilesSub">—</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">总大小</span>
+            <span class="stat-value" id="statSize">0 B</span>
+            <span class="stat-sub">按实际文件字节统计</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">识别作者</span>
+            <span class="stat-value" id="statAuthors">0</span>
+            <span class="stat-sub">从文件名推断，可在下一步修正</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">格式分布</span>
+            <span class="stat-value small" id="statFormats">—</span>
+            <span class="stat-sub" id="statFormatsSub">—</span>
+          </div>
+        </div>
+
+        <div class="file-preview" id="filePreview" hidden>
+          <div class="section-head">
+            <h3>文件预览</h3>
+            <span class="muted" id="previewCount"></span>
+          </div>
+          <div class="table-wrap short">
+            <table class="table">
+              <thead><tr><th>文件名</th><th class="w-100">大小</th><th>解析结果</th></tr></thead>
+              <tbody id="previewBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel-actions">
+          <span class="muted" id="importHint">尚未选择文件</span>
+          <button class="btn primary" id="btnParse" disabled>解析并分组</button>
+        </div>
+      </section>
+
+      <!-- STEP 2 -->
+      <section class="panel" id="panel-2" hidden>
+        <div class="toolbar">
+          <div class="field inline">
+            <label>分组方式</label>
+            <select id="groupMode">
+              <option value="file" selected>每个文件一组（推荐）</option>
+              <option value="name">按文件名（同名各格式合一）</option>
+              <option value="author">按作者</option>
+              <option value="keyword">按文件名关键词分类</option>
+              <option value="series">按系列 / 丛书</option>
+              <option value="ext">按文件格式</option>
+              <option value="letter">按首字符</option>
+              <option value="all">不分组（整包一个种子）</option>
+            </select>
+          </div>
+          <div class="field inline">
+            <label>小组并入</label>
+            <select id="minGroup">
+              <option value="1">不合并</option>
+              <option value="2">少于 2 个文件并入「其他」</option>
+              <option value="3">少于 3 个文件并入「其他」</option>
+              <option value="5">少于 5 个文件并入「其他」</option>
+            </select>
+          </div>
+          <div class="field inline grow">
+            <label>搜索</label>
+            <input type="search" id="groupSearch" placeholder="按分类名、作者、书名筛选">
+          </div>
+          <button class="btn" id="btnRegroup">重新分组</button>
+          <button class="btn ghost" id="btnFixTitles" title="按原始文件名重解析书名，把「（套装共 ）」这种被吞掉的数字补回来">修复书名</button>
+          <button class="btn ghost" id="btnEditRules">分类规则</button>
+        </div>
+
+        <div class="work-hint">
+          <b>每个文件一组</b>是大包最常见的做法（一本书一个种子）。同一本书带 epub/mobi/azw3 好几个格式，
+          切到<b>「按文件名」</b>重新分组，去掉扩展名后同名的会自动并成一个种子；写得规整的合集想按作者合并，
+          先切到「按作者」再重新分组；只想合并其中几本，就<b>勾选左侧复选框</b>点「合并为一个分组」，
+          或者<b>按住鼠标在列表里往上/往下划过</b>，划过的行会连续勾上，松手就是一批。
+          组内文件还可以在编辑抽屉里<b>拆出 / 移动到其他分组</b>，手动调整过的分组会标上「手动调整」。
+          发完一本就点这一行右侧的<b>「标记发布」</b>，那一行会自动排到列表最下方，剩下的还没发的永远在手边。
+        </div>
+
+        <div class="rules-editor" id="rulesEditor" hidden>
+          <div class="section-head">
+            <h3>分类规则</h3>
+            <span class="muted">每行一条，格式：<code>关键词或正则 =&gt; 分类名</code>，从上往下匹配，命中即停</span>
+          </div>
+          <textarea id="rulesInput" spellcheck="false" rows="10"></textarea>
+          <div class="row-actions">
+            <button class="btn small" id="btnRulesReset">恢复默认</button>
+            <button class="btn primary small" id="btnRulesApply">应用规则</button>
+          </div>
+        </div>
+
+        <div class="summary-chips" id="groupChips"></div>
+
+        <div class="bulk-bar" id="bulkBar" hidden>
+          <span class="bulk-count" id="bulkCount">已勾选 0 个分组</span>
+          <span class="bulk-tip">合并后共用同一个种子，适合同一本书的分卷 / 多版本</span>
+          <div class="bulk-actions">
+            <button class="btn small primary" id="btnMergeSel">合并为一个分组</button>
+            <button class="btn small ghost" id="btnClearSel">取消选择</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="table group-table table-fixed">
+            <thead>
+              <tr>
+                <th class="w-check"><input type="checkbox" id="groupCheckAll" title="全选 / 取消全选" aria-label="全选分组"></th>
+                <th class="w-44">分类 / 标题</th>
+                <th class="w-120">作者</th>
+                <th class="w-64 num">文件</th>
+                <th class="w-88 num">大小</th>
+                <th class="w-110">格式</th>
+                <th class="w-120">种子</th>
+                <th class="w-150"></th>
+              </tr>
+            </thead>
+            <tbody id="groupBody"></tbody>
+          </table>
+        </div>
+        <div class="empty" id="groupEmpty" hidden>没有匹配的分组</div>
+
+        <div class="panel-actions">
+          <span class="muted">点击任意一行打开编辑抽屉：顶部「豆瓣抓取」已按文件名填好关键词，可自己打字改、也可在虚线框里划词，点「搜索」选一本就自动生成主标题、副标题与简介；每行右侧的<b>「聆音club查重」</b>按书名去站点搜有没有人发过，<b>「阅读正文」</b>可以直接读正文确认文件对不对，<b>「标记发布」</b>标一下就沉到列表最下方；PDF 行末尾还有<b>相机图标</b>，不用打开阅读器就能抽一页随机截图当清晰度图</span>
+          <button class="btn primary" id="btnToTorrent">下一步：生成种子</button>
+        </div>      </section>
+
+      <!-- STEP 3 -->
+      <section class="panel" id="panel-3" hidden>
+        <div class="callout" id="torrentTip">
+          <b>做种路径提示：</b>种子里完整保留原目录结构（<code>书名/子目录/文件名</code>，一层都不删），
+          根目录统一用原文件夹名（可在「设置 → 种子」里改）。这样整包放在同一目录就能同时为多个种子做种。
+        </div>
+        <div class="callout soft">
+          生成的种子<b>不写入任何 Tracker 地址</b>，只保留私有标记（private=1）。
+          上传到站点后，站点会自动把你的 announce 地址写进种子，因此这里不需要填 passkey。
+        </div>
+
+        <div class="set-summary" id="setSummary">
+          <div class="set-summary-grid">
+            <div class="sum-item" data-set-tab="site" title="点这里修改站点设置">
+              <span class="sum-k">站点</span>
+              <span class="sum-v" id="sumSite">—</span>
+            </div>
+            <div class="sum-item" data-set-tab="site" title="点这里修改分类">
+              <span class="sum-k">分类</span>
+              <span class="sum-v" id="sumType">—</span>
+            </div>
+            <div class="sum-item" data-set-tab="torrent" title="点这里修改种子参数">
+              <span class="sum-k">种子</span>
+              <span class="sum-v" id="sumSeed">—</span>
+            </div>
+            <div class="sum-item" data-set-tab="lsky" title="点这里配置图床">
+              <span class="sum-k">图床</span>
+              <span class="sum-v" id="sumLsky">—</span>
+            </div>
+          </div>
+          <button class="btn small" id="btnOpenSettings">修改设置</button>
+        </div>
+
+        <div class="gen-bar">
+          <div class="gen-progress" id="genProgress" hidden>
+            <div class="bar"><i id="genBar"></i></div>
+            <span id="genText">准备中…</span>
+          </div>
+          <div class="gen-actions">
+            <button class="btn" id="btnDownloadZip" disabled>打包下载全部 .torrent</button>
+            <button class="btn primary" id="btnGenerateAll">生成全部种子</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="table table-fixed">
+            <thead>
+              <tr>
+                <th class="w-44">分组</th>
+                <th class="w-64 num">文件</th>
+                <th class="w-88 num">大小</th>
+                <th class="w-120 col-hash">InfoHash</th>
+                <th class="w-110 col-state">状态</th>
+                <th class="w-150"></th>
+              </tr>
+            </thead>
+            <tbody id="torrentBody"></tbody>
+          </table>
+        </div>
+
+        <div class="panel-actions">
+          <span class="muted">种子生成后保存在列表里，可逐个下载或打包下载，不会自动弹出一堆下载框</span>
+          <button class="btn primary" id="btnToPublish">下一步：生成简介与转载链接</button>
+        </div>
+      </section>
+
+      <!-- STEP 4 -->
+      <section class="panel" id="panel-4" hidden>
+        <div class="callout soft">
+          转载链接指向站点上传页，并在 <code>#separator#</code> 后携带标题、副标题、简介、豆瓣链接和分类。
+          装了 <b>auto_feed</b> 的话，打开链接会填好标题/副标题/简介/豆瓣；但<b>分类它只会停在「其它」</b>（它不知道这里要发电子书）。
+          已经生成过种子的话，<b>.torrent 也会随链接一起带过去</b>：点「一键补填」书签时自动挂到上传页的文件框，不用再手动选。
+          简介<b>最上面是封面图</b>，建议先点「转存封面」把豆瓣图搬到自己的图床，避免以后裂图。
+        </div>
+
+        <div class="cat-helper" id="catHelper">
+          <div class="cat-helper-text">
+            <b>一键补填</b>（不依赖油猴脚本）：<span id="catHelperWhy">auto_feed 的聆音分类表里没有电子书，
+            脚本最多把分类停在 409（其它）。</span>
+            把右边的按钮拖到浏览器书签栏（或复制代码新建书签），在打开的上传页点一下，
+            它会自己解析地址栏里的数据，把 <b>分类（特别区 → 电子书）/ 语言（中文）/ 编码（按副标题里的文件格式）/
+            类别（按豆瓣标签）/ 标题 / 副标题 / 豆瓣 / 简介</b> 全部补齐，链接里带了种子的话<b>连 .torrent 一起挂上</b>。
+          </div>
+          <div class="cat-helper-actions">
+            <a class="btn small" id="catBookmarklet" href="javascript:void 0" draggable="true">拖到书签栏</a>
+            <button class="btn small ghost" id="btnCopyCat">复制书签代码</button>
+          </div>
+        </div>
+
+        <div class="publish-head">
+          <div class="field inline">
+            <label>简介模板</label>
+            <button class="btn ghost small" id="btnResetTpl">恢复默认</button>
+          </div>
+          <div class="token-row" id="tokenRow"></div>
+        </div>
+        <textarea id="tplInput" class="code-area" rows="14" spellcheck="false"></textarea>
+
+        <div class="toolbar mt-16">
+          <div class="field inline grow">
+            <label>筛选</label>
+            <input type="search" id="publishSearch" placeholder="按分组名筛选">
+          </div>
+          <button class="btn" id="btnHidePub" title="把已标记为「已发布」的分组藏起来，专心发剩下的">只看未发布</button>
+          <button class="btn" id="btnShotAll" hidden title="给所有还没有清晰度图的 PDF 各抽一页随机截图">补齐清晰度图</button>
+          <button class="btn" id="btnFetchCovers">按书名抓封面</button>
+          <button class="btn" id="btnHostAll" disabled>封面已全部转存</button>
+          <button class="btn" id="btnCopyAll">复制全部简介</button>
+        </div>
+
+        <div id="publishList" class="publish-list"></div>
+
+        <div class="panel-actions">
+          <span class="muted" id="publishHint">先生成种子，再打开上传页</span>
+          <button class="btn" id="btnBackToTorrent">返回种子设置</button>
+        </div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<!-- 分组编辑抽屉 -->
+<div class="drawer-mask" id="drawerMask" hidden></div>
+<aside class="drawer" id="drawer" hidden>
+  <div class="drawer-head">
+    <div>
+      <h3 id="drawerTitle">编辑分组</h3>
+      <p class="muted" id="drawerSub">—</p>
+    </div>
+    <button class="icon-btn" id="btnDrawerClose" aria-label="关闭">×</button>
+  </div>
+  <div class="drawer-body">
+    <div class="pg-panel">
+      <div class="pg-head">
+        <div class="pg-title">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5z"/><path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5A1.5 1.5 0 0 0 20 18.5z"/></svg>
+          豆瓣抓取
+          <small>PT-Gen</small>
+        </div>
+        <span class="pg-badge" id="pgBadge">检查中</span>
+      </div>
+      <div class="pg-row">
+        <div class="pg-input">
+          <svg class="pg-input-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+          <textarea id="pgQuery" rows="1" placeholder="自己打字搜索：书名 / 链接 / ID" spellcheck="false"></textarea>
+          <button class="pg-clear" id="btnPgClear" type="button" title="清空重填" aria-label="清空关键词">×</button>
+        </div>
+        <button class="btn primary small pg-search-btn" id="btnPgFetch" title="按书名在豆瓣搜索">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+          <span id="btnPgFetchText">搜索</span>
+        </button>
+      </div>
+
+      <div class="pg-selbox">
+        <div class="pg-selbox-head">
+          <span class="pg-selbox-title">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4M4 20l1-4 9.5-9.5a2.1 2.1 0 0 1 3 3L8 19z"/><path d="M14.5 6.5 17.5 9.5"/></svg>
+            划词搜索
+          </span>
+          <span class="pg-selbox-state" id="pgSelState">未划选</span>
+        </div>
+        <p class="pg-selbox-tip">在下面文件名上<b>按住鼠标划选</b>书名或作者（也可以划选抽屉里任意文字），再点「搜索」，就用划中的字去豆瓣搜。</p>
+        <div class="pg-selbox-files" id="pgSelFiles"></div>
+      </div>
+      <div class="pg-tools">
+        <button class="btn small dedup-btn" id="btnDedup" title="用书名在聆音club书籍区搜索，看有没有人发过同一本">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/><path d="m7.7 10.4 1.7 1.7 3.1-3.4"/></svg>
+          <span>查重</span>
+        </button>
+        <span class="pg-tool-note" id="dedupNote">按书名去聆音club搜一遍</span>
+      </div>
+      <div class="pg-status" id="pgStatus"></div>
+      <div class="pg-results" id="pgResults" hidden></div>
+    </div>
+
+    <div class="field">
+      <label>分类名 / 分组显示名</label>
+      <input type="text" id="dName">
+    </div>
+    <div class="field">
+      <label>发布主标题</label>
+      <input type="text" id="dTitle">
+      <span class="help">站点规范：<b>中文名 [外文名]</b>，如「哥伦布与大航海时代 The Life and Voyages of Christopher Columbus」；抓豆瓣时外文名取自「原作名」</span>
+    </div>
+    <div class="field">
+      <label>副标题</label>
+      <input type="text" id="dSubtitle">
+      <span class="help">站点规范：<b>作者 | 出版年份 | 出版社 | 文件格式 [其他补充信息]</b>，如「[美]华盛顿·欧文 | 2020 | 中国友谊出版公司 | EPUB/MOBI/AZW3/PDF」</span>
+    </div>
+    <div class="grid-2">
+      <div class="field">
+        <label>作者</label>
+        <input type="text" id="dAuthor">
+      </div>
+      <div class="field">
+        <label>系列 / 丛书</label>
+        <input type="text" id="dSeries">
+      </div>
+    </div>
+    <div class="field">
+      <label>封面图（放在简介最上面）</label>
+      <div class="cover-row">
+        <img class="cover-thumb" id="dCoverPreview" alt="" referrerpolicy="no-referrer" hidden>
+        <div class="cover-main">
+          <input type="text" id="dCover" placeholder="https://... 留空则简介中不出现图片" spellcheck="false">
+          <div class="cover-ops">
+            <button class="btn small" id="btnHostCover" disabled>转存到图床</button>
+            <span class="cover-state" id="dCoverState">还没有封面</span>
+          </div>
+        </div>
+      </div>
+      <span class="help">豆瓣封面有防盗链，建议转存到自己的兰空图床（在右上角「设置 → 图床」里填地址与令牌），简介里会自动换成图床地址</span>
+    </div>
+    <div class="field">
+      <label>简介正文</label>
+      <textarea id="dIntro" rows="6" placeholder="留空会自动生成一段通用简介"></textarea>
+    </div>
+    <div class="field">
+      <label>分类值（覆盖站点默认）</label>
+      <input type="text" id="dType" placeholder="留空使用站点设置里的分类值">
+    </div>
+
+    <div class="field">
+      <label>简介预览</label>
+      <pre class="bbcode-preview" id="dPreview"></pre>
+      <div class="row-actions">
+        <button class="btn small" id="btnShotIntro" data-shot-gid="" hidden title="不用打开阅读器：直接读 PDF 总页数，从正文真随机抽一页，传到图床并写进简介">随机截图</button>
+        <span class="shot-state" id="dShotState" hidden></span>
+        <button class="btn small" id="btnDedupIntro" title="用书名在聆音club书籍区搜索，看有没有人发过同一本">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/><path d="m7.7 10.4 1.7 1.7 3.1-3.4"/></svg>
+          查重
+        </button>
+        <span class="dedup-state" id="dDedupState">未查重</span>
+        <button class="btn small pub-mark" id="btnMarkPub" title="查重时如果站点上已经有这个种子，点这里标记一下，免得重复发布">标记已发布</button>
+        <button class="btn small" id="btnCopyBbcode">复制简介</button>
+        <button class="btn small" id="btnOpenLink">打开上传页</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <label>种子文件</label>
+      <div class="torrent-ops">
+        <button class="btn small primary" id="btnDrawerGen">生成种子</button>
+        <button class="btn small" id="btnDrawerDl" disabled>下载 .torrent</button>
+        <span class="torrent-state" id="dTorrentState">未生成</span>
+      </div>
+      <div class="torrent-bar" id="dTorrentBarWrap" hidden><i id="dTorrentBar"></i></div>
+      <div class="torrent-meta" id="dTorrentMeta" hidden></div>
+      <span class="help">
+        生成的 .torrent 会一起写进转载链接（种子小，几百 KB 以内都装得下）。
+        打开上传页点「一键补填」书签时，<b>种子会自动挂到文件框上</b>，不用再手动选；
+        链接太长被聊天工具截断时，仍可以点「下载 .torrent」手动选。
+      </span>
+    </div>
+
+    <div class="field">
+      <label>包含文件 <span class="muted" id="dFileCount"></span></label>
+      <div class="file-chips" id="dFiles"></div>
+      <div class="file-ops">
+        <span class="file-sel-hint" id="dFileSelHint">勾选文件后可以拆出或移动</span>
+        <button class="btn small" id="btnReadGroup" title="打开阅读器，确认文件是不是这本书">阅读正文</button>
+        <button class="btn small" id="btnSplitFiles" disabled>拆成新分组</button>
+        <select id="dMoveTarget" disabled>
+          <option value="">移动到其他分组…</option>
+        </select>
+      </div>
+      <span class="help">把一本书的分卷合并成一个种子，或从合集中把某一本拆出来，都在这里操作；改动后该组种子需要重新生成</span>
+    </div>
+  </div>
+</aside>
+
+<!-- 发种进度存档（导出 / 导入） -->
+<div class="modal-mask" id="projMask" hidden>
+  <div class="modal proj-modal">
+    <div class="modal-head">
+      <h3>发种进度存档</h3>
+      <button class="icon-btn" id="btnProjClose" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <p class="set-desc">这台浏览器里同时只放得下一个包的发种进度，换包会把它覆盖掉。要去弄另一个包时，
+        先在这里把当前包的进度导出成一个文件；回到这个包时再导入它，书名、分组、简介、种子和「已发布」标记都会回来，
+        只要重新指一下文件夹就能接着干。</p>
+
+      <div class="proj-now" id="projNow"></div>
+
+      <div class="proj-cols">
+        <div class="proj-card">
+          <h4>导出当前进度</h4>
+          <p>存成一个 <b>.json</b> 文件，建议直接放进这个包自己的文件夹里，下次好找。</p>
+          <div class="proj-acts">
+            <button class="btn primary" id="btnProjExport">导出进度文件</button>
+            <span class="proj-size" id="projSize"></span>
+          </div>
+          <p class="proj-tip">只存书名、分组、简介、种子（.torrent）和已发布标记，<b>不含电子书本体</b>，
+            通常只有几百 KB。</p>
+        </div>
+
+        <div class="proj-card">
+          <h4>导入另一个包的进度</h4>
+          <p>选之前导出的 <b>.json</b>，当前进度会被替换掉（要紧的话先把当前进度导出一份）。</p>
+          <div class="proj-acts">
+            <button class="btn" id="btnProjImport">选择进度文件…</button>
+          </div>
+          <input type="file" id="projInput" accept=".json,application/json" hidden>
+          <p class="proj-tip">导入后页面会刷新，并提示重新选一次那个文件夹；选完文件会自动接回去，
+            分组和已生成的种子都不用重做。</p>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" id="btnProjOk">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 设置 -->
+<div class="modal-mask" id="settingsMask" hidden>
+  <div class="modal settings-modal">
+    <div class="modal-head">
+      <h3>设置</h3>
+      <button class="icon-btn" id="btnSettingsClose" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="set-tabs" id="setTabs" role="tablist">
+        <button class="set-tab is-active" data-tab="site" role="tab">站点</button>
+        <button class="set-tab" data-tab="torrent" role="tab">种子</button>
+        <button class="set-tab" data-tab="lsky" role="tab">图床</button>
+      </div>
+      <div class="set-pane" data-pane="site">
+        <p class="set-desc">转载链接指向哪里、带上什么分类。脚本只认它内置的分类映射表，所以这里填的文字要和上传页下拉框里的一致。</p>
+        <div class="form-grid">
+          <div class="field span-2">
+            <label>站点地址</label>
+            <input type="text" id="setSiteBase" placeholder="https://pt.soulvoice.club" spellcheck="false">
+            <span class="help">只用于拼接上传页链接；直接粘贴完整上传地址也可以，工具会自动拆开</span>
+          </div>
+          <div class="field">
+            <label>上传页路径</label>
+            <input type="text" id="setUploadPath" placeholder="/upload.php" spellcheck="false">
+            <span class="help">NexusPHP 一般是 /upload.php</span>
+          </div>
+          <div class="field">
+            <label>站点分类值</label>
+            <input type="text" id="setType" placeholder="书籍" spellcheck="false" list="typePresets">
+            <datalist id="typePresets">
+              <option value="书籍"></option>
+              <option value="电影"></option>
+              <option value="剧集"></option>
+              <option value="动漫"></option>
+              <option value="综艺"></option>
+              <option value="纪录"></option>
+              <option value="音乐"></option>
+              <option value="学习"></option>
+              <option value="体育"></option>
+              <option value="软件"></option>
+              <option value="游戏"></option>
+              <option value="MV"></option>
+            </datalist>
+            <span class="help">写上传页「类型/分类」下拉框里的文字；auto_feed 只认它内置的映射表</span>
+          </div>
+          <div class="field span-2">
+            <div class="link-preview" id="setLinkPreview"></div>
+          </div>
+          <div class="field span-2">
+            <label>豆瓣抓取代理（可选，一般不用填）</label>
+            <input type="text" id="setCorsProxy" placeholder="留空即可：通过启动脚本打开时会自动启用本地抓取服务" spellcheck="false">
+            <span class="help">只有直接双击 index.html（没有本地服务）时才需要填一个允许跨域的代理前缀，例如 https://api.allorigins.win/raw?url= ；也可以用 {url} 作为占位符</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="set-pane" data-pane="torrent" hidden>
+        <p class="set-desc">生成 .torrent 时的参数。改动后需要重新生成种子才会生效，已有的种子不会自动更新。</p>
+        <div class="form-grid">
+          <div class="field">
+            <label>分片大小</label>
+            <select id="setPiece">
+              <option value="0">自动（推荐）</option>
+              <option value="16384">16 KB</option>
+              <option value="32768">32 KB</option>
+              <option value="65536">64 KB</option>
+              <option value="131072">128 KB</option>
+              <option value="262144">256 KB</option>
+              <option value="524288">512 KB</option>
+              <option value="1048576">1 MB</option>
+              <option value="2097152">2 MB</option>
+              <option value="4194304">4 MB</option>
+            </select>
+          </div>
+          <div class="field span-2">
+            <label>种子根目录名</label>
+            <input type="text" id="setRootName" placeholder="自动" spellcheck="false">
+            <span class="help">留空＝用导入时的顶层文件夹名。根目录之下<b>完整保留原目录结构</b>（书名/子目录/文件名），
+              不会再压平成一层；改了这里，已生成的种子会作废，需要重新生成。</span>
+          </div>
+          <div class="field span-2">
+            <label>私有标记</label>
+            <label class="check"><input type="checkbox" id="setPrivate" checked> 标记为私有种子（private=1）</label>
+            <span class="help">客户端会禁用 DHT / PEX，只按 tracker 汇报，私有站建议保持勾选</span>
+          </div>
+          <div class="field span-2">
+            <label>种子注释（可选）</label>
+            <input type="text" id="setComment" placeholder="https://pt.soulvoice.club" spellcheck="false">
+            <span class="help">写入种子的 comment 字段，方便识别来源</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="set-pane" data-pane="lsky" hidden>
+        <p class="set-desc">兰空图床 Lsky Pro v1，选填。填好后可以把豆瓣封面转存到自己的图床，避免以后裂图。</p>
+        <p class="host-desc">
+          简介最上面会自动放一张封面（优先豆瓣封面）。豆瓣图片有防盗链、过一段时间常会裂图，
+          填好下面两项后，在第 4 步点「转存封面」就能把图片搬到自己的图床，简介里自动换成图床地址。
+        </p>
+        <div class="form-grid">
+          <div class="field span-2">
+            <label>兰空图床 API 地址</label>
+            <input type="text" id="setLskyApi" placeholder="https://img.example.com" spellcheck="false" autocomplete="off">
+            <span class="help">填站点根地址即可；粘贴 <code>https://img.example.com/api/v1/upload</code> 也会自动修正</span>
+          </div>
+          <div class="field span-2">
+            <label>API 令牌</label>
+            <input type="password" id="setLskyToken" placeholder="兰空后台「接口」里生成的 Token" spellcheck="false" autocomplete="off">
+            <span class="help">只存在本机浏览器里，上传经本地服务转发（浏览器直连图床会被 CORS 拦住）</span>
+          </div>
+          <div class="field span-2">
+            <div class="host-test">
+              <button class="btn small" id="btnLskyTest">测试并上传一张测试图</button>
+              <span class="lsky-state" id="lskyState"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot settings-foot">
+      <span class="settings-note">设置只保存在本机浏览器，不会上传任何服务器</span>
+      <button class="btn primary" id="btnSettingsOk">完成</button>
+    </div>
+  </div>
+</div>
+
+<!-- 帮助 -->
+<div class="modal-mask" id="helpMask" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <h3>使用说明与做种要点</h3>
+      <button class="icon-btn" id="btnHelpClose" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <h4>一、准备</h4>
+      <ol>
+        <li><b>双击「启动-聆音club拆书籍大包工具.bat」打开</b>：它会用 Windows 自带的 PowerShell 起一个只监听本机的服务，
+        <b>不用安装 Python、Node.js 或任何软件</b>，豆瓣抓取、封面转存、进度记忆都靠它。
+        第一次双击时如果弹出「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」即可（脚本只在 127.0.0.1 上服务本工具）。
+        直接把整个文件夹压缩发给别人，对方解压后双击同一个 .bat 就能用。</li>
+        <li>直接双击 index.html 也能用，但抓不到豆瓣、也传不了图床，只能粘贴 PT-Gen 文本。</li>
+        <li>浏览器安装 <b>Tampermonkey</b>（篡改猴），再安装 <b>auto_feed</b> 脚本（Greasy Fork 424132）。</li>
+        <li>登录 <b>pt.soulvoice.club</b>，确认账号有发布权限，并阅读站点关于电子书打包、重复种、打包规则的说明。</li>
+      </ol>
+      <h4>二、流程</h4>
+      <ol>
+        <li>导入文件夹 → 按文件名解析作者/系列/关键词并分组。<b>默认「每个文件一组」</b>：大包里通常一本书一个种子，这样最省事。
+        书目录里附带的 <b>info.txt</b>（书籍简介）会被自动剔除，不会进种子；封面图 pic.jpg 之类的非电子书文件按勾选过滤。</li>
+        <li>需要合并时有两种办法：① 在「分组方式」里切成<b>「按文件名」</b>（同名多格式合一）、「按作者 / 按系列」重新分组；② <b>勾选左侧复选框</b>选中若干组，点「合并为一个分组」（只合并你挑的这几本）。
+        勾选也可以<b>按住鼠标在列表里划</b>，划过的行连续勾上，快速划过也不会漏行。</li>
+        <li>发完一本就点这一行右侧的<b>「标记发布」</b>：这一行会自动排到列表最下方，列表里剩下的永远是还没发的；再点一下「✓ 已发布」可以取消。</li>
+        <li>组内文件还可以在编辑抽屉里勾选后<b>拆成新分组</b>或<b>移动到其他分组</b>，手动调整过的分组会标「手动调整」。注意：文件集合一变，该组种子就作废，需要重新生成。</li>
+        <li>逐组确认标题、作者、简介；点开任意一行后，抽屉顶部「豆瓣抓取」里的关键词已经按文件名填好，点<b>「搜索」</b>再从候选里点一本，
+        就会自动填好<b>主标题（中文名 + 外文名）、副标题（作者 | 出版年份 | 出版社 | 文件格式）和简介</b>，同时抓取译者、出版社、出版年、页数、定价、ISBN、评分与封面。也可以填豆瓣链接 / ID 直接抓，或划选抽屉里的文字再搜。
+        拿不准文件对不对，就点行内的<b>「阅读正文」</b>（或抽屉里的同名按钮）先读两页；想知道站点上有没有人发过，点<b>「聆音club查重」</b>；发完一组点<b>「标记发布」</b>，这一行会排到列表最下方并标上「✓ 已发布」。</li>
+        <li>生成 .torrent：私有标记，<b>不写 Tracker 地址</b>（站点上传时会自动替换成你的 announce），逐组或打包下载；
+        在编辑抽屉里也能直接点<b>「生成种子」</b>，生成后这部份字节会写进转载链接。</li>
+        <li>打开转载链接：上传页会自动填好标题、副标题、简介、豆瓣链接；分类（以及电子书的语言/编码/类别）脚本填不了，
+        在上传页点一下<b>「一键补填」书签</b>就全好了——<b>连同 .torrent 一起挂到文件框上</b>，
+        检查一眼就可以直接点发布（种子太大没写进链接时，手动选一下刚下载的 .torrent）。</li>
+      </ol>
+      <h4>三、转载链接是怎么被 auto_feed 吃下的</h4>
+      <p>脚本只认一种格式：<code>上传页#separator#Base64(URL编码("字段#linkstr#值#linkstr#字段#linkstr#值"))</code>，
+      字段名必须和上传页表单同名，按下标奇偶还原成字典。本工具的每个发布卡片都可展开「详情」，下方会显示
+      <b>auto_feed 会填充</b>的字段清单与告警，字段清单来自用同款算法反向解析的结果，可据此判断链接有没有被正确接收。</p>
+      <p><b>分类一定填不对：</b>auto_feed 给每个站点写死了一张「分类文字 → 站点分类 id」的对照表，
+      聆音这张表里只有 电影/剧集/动漫/综艺/音乐/纪录/体育/软件/学习/游戏/MV，<b>没有「电子书」</b>，
+      所以脚本遇到「书籍」会回落到 409（其它）。这时用第 4 步顶部的<b>「一键补填」书签</b>：
+      拖到书签栏后，在上传页点一下，它会把分类改成 <b>特别区 → 电子书</b>，
+      并顺带选好<b>语言＝中文</b>、<b>编码＝副标题里的文件格式</b>（EPUB / PDF / MOBI / AZW·AZW3 分别对应站点的编码项）、
+      <b>把链接里的 .torrent 挂到文件框</b>、
+      <b>类别＝按豆瓣标签判断</b>（小说文学 / 历史传记 / 人文社科 / 经济管理 …），同时补齐标题、副标题、豆瓣、简介。
+      同一个书签对每一本书都通用，因为数据全从地址栏里读。</p>
+      <p><b>只发 Base64，是因为明文会让脚本报错：</b>明文形式里 <code>#</code> 被编码成 <code>%23</code>，
+      而部分版本的脚本先用 <code>decodeURI()</code> 解地址（中文会被还原，<code>%23</code> 不会），
+      于是它判定「这串里没有 <code>#linkstr#</code>」→ 转而 <code>atob()</code> 一个含中文的串 →
+      控制台报 <code>InvalidCharacterError: … contains characters outside of the Latin1 range</code>，
+      整段填表就中断了。Base64 是纯 ASCII，怎么解都不变形，也是脚本自己 <code>dictToString()</code> 的格式。</p>
+      <p><b>字段表必须是「完整的」，哪怕一大半是空值：</b>脚本解析出字典后会立刻执行
+      <code>raw_info.full_mediainfo.replace(…)</code>、<code>raw_info.tracklist.replace(…)</code> 这类操作，
+      键不存在就抛 <code>TypeError: Cannot read properties of undefined (reading 'replace')</code>，填表中止。
+      所以链接里固定带齐 39 个字段，没有内容的写空串（卡片里显示为 <code>+N 空字段</code>）。</p>
+      <p><b>为什么不去伪造 torrent_url / origin_site：</b>聆音对应的脚本分支只处理分类和媒介/编码下拉框，
+      不调用 <code>addTorrent()</code>，<code>torrent_url</code> 在聆音这条链路上没有用处；
+      而 <code>o_site_info</code>（<code>judge_if_the_site_in_domestic()</code> 用的表）里也没有聆音，
+      自动附种本来就不会触发。硬塞别人的 <code>torrent_url</code> 反而会让脚本去抓那个地址并报「种子文件加载失败」。</p>
+      <h4>四、豆瓣抓取（PT-Gen）</h4>
+      <p>抓取会读取豆瓣图书页的公开信息，生成 <code>◎书名 / 作者 / 出版社 / ISBN…</code> 加「内容简介 / 作者简介」的简介正文，格式与常见 PT-Gen 输出一致。</p>
+      <p><b>搜索（推荐）：</b>打开某组的编辑抽屉时，搜索框里已经按<b>文件名</b>填好了书名关键词，整段是选中的——直接点「搜索」，或者<b>自己打字</b>换成任何书名（右侧 × 可清空重填）。
+      搜索框下面还有一个<b>虚线框「划词搜索」</b>：里面列着本组的文件名，<b>按住鼠标在文件名上划选</b>书名或作者（也可以划选抽屉里任意文字），
+      框里会显示「已划选：…」，这时点「搜索」就用划中的字去搜（会自动去掉 <code>.epub</code>、<code>作者 - </code> 这类外壳）。
+      结果列表会列出候选（豆瓣图书搜索页的前 15 条，比联想接口的 1–5 条多得多，列表可以往下滚），<b>点一本就直接抓取并填入</b>：主标题 = <code>中文名 外文名</code>（外文名取豆瓣「原作名」），副标题 = <code>作者 | 出版年份 | 出版社 | 文件格式</code>，简介 = 豆瓣的条目信息 + 内容简介 + 作者简介。
+      想换版本，直接点列表里的另一本；对结果不满意可以点「重新填入」或改回手动编辑。</p>
+      <p>另外两种用法：<b>豆瓣链接或 ID</b>（如 <code>https://book.douban.com/subject/1084336/</code> 或 <code>1084336</code>）直接取该书；<b>粘贴文本</b>把 PT-Gen 已生成好的一段贴进输入框，识别后点「填入本组」。</p>
+      <p><b>标题与副标题按站点《电子书发布规范》生成</b>：标题是<b>中文名 + 外文名</b>（<code>哥伦布与大航海时代 The Life and Voyages of Christopher Columbus</code>），不再带「作者 - 」前缀；副标题是 <b>作者 | 出版年份 | 出版社 | 文件格式</b>（<code>[美]华盛顿·欧文 | 2020 | 中国友谊出版公司 | EPUB/MOBI/AZW3/PDF</code>），文件格式取自组内文件的扩展名，多个格式用 <code>/</code> 连接；没有抓豆瓣时只保留认得的字段（例如 <code>刘慈欣 | EPUB</code>）。</p>
+      <p><b>查重：</b>点「查重」会用书名（优先豆瓣原始书名，没有就用主标题，并自动去掉尾部的「外文名」）在新标签页打开
+      <code>pt.soulvoice.club/special.php</code> 的搜索结果，看这本书有没有人先发过。四个地方都能点：
+      分组行内的<b>放大镜</b>（不开抽屉就能查）、抽屉顶部豆瓣面板的<b>「查重」</b>、<b>简介预览下面的「查重」</b>，以及<b>第 4 步每个发布卡片上的「查重」</b>。
+      查过的分组会记住当时的关键词：抽屉里显示「已查重 · 几分钟前」，发布卡片上的标记变成绿色<b>已查重</b>；
+      改了主标题或作者，关键词跟着变，标记会自动退回<b>未查重</b>，提醒你再查一遍。
+      站点地址取自「设置 → 站点」，换站点时这里也跟着变。</p>
+      <p><b>站点上已经有同一个种子？</b>看完搜索结果，如果这本书已经有人发过（种子一样），点旁边的
+      <b>「标记已发布」</b>：抽屉里的按钮、第 4 步的发布卡片、分组列表都会打上绿色的<b>已发布</b>标记，
+      「打开上传页」也不再是主按钮，免得同一个种子发两遍。分组列表顶部会统计「N 个已发布」，
+      分组行里的那个绿标<b>点一下就能取消</b>；发布页工具栏还有<b>「只看未发布」</b>，一下子把发过的都藏起来。
+      标记会跟分组一起存在这台电脑的浏览器里，刷新或关掉重开都还在；上次其实没发成功的话，再点一下<b>「✓ 已发布」</b>就能取消。</p>
+      <p>若提示「抓取服务未启动」，说明这次是直接打开 index.html 的（浏览器地址是 <code>file://…</code>）。
+      关掉它、改用「启动-聆音club拆书籍大包工具.bat」打开即可——Windows 10/11 自带 PowerShell 就能起这个服务，
+      <b>不需要安装 Python 或 Node.js</b>；万一 PowerShell 被安全软件拦住，脚本会自动退到 Python 3 / Node.js（装了才用），
+      再不行也可以先复制一段 PT-Gen 文本粘贴进来，或在「设置 → 站点」里填一个 CORS 代理前缀应急。</p>
+      <h4>五、封面与图床（防止图片失效）</h4>
+      <p>简介<b>最上面那张图</b>就是封面，来源优先级：图床地址 → 豆瓣封面。豆瓣图片有防盗链，过一段时间经常直接裂图，
+      所以建议把封面搬到自己的图床：点右上角「设置」，在<b>图床</b>里填「兰空图床 API 地址」和「API 令牌」，点一下「测试并上传一张测试图」确认连通，
+      再到第 4 步点「转存封面」，简介里的 <code>[img]</code> 就会自动换成图床地址。</p>
+      <p>支持<b>兰空图床 Lsky Pro v1</b>：地址填站点根地址即可（写 <code>https://img.example.com/api/v1/upload</code> 也会自动修正），
+      令牌在兰空后台「接口」里生成。上传由本地服务 <code>/api/lsky</code> 带 <code>Authorization: Bearer</code> 转发，
+      浏览器直连图床会被 CORS 拦住；令牌只存在本机浏览器里。同一张封面只上传一次，之后重复使用缓存地址。</p>
+      <p>分组还没有封面时，可以点第 4 步的<b>「按书名抓封面」</b>：按书名在豆瓣搜索、只取第一张封面，不动标题和简介。
+      它一组一次请求、间隔 1.3 秒以上，连续失败 5 次会自动停下（豆瓣风控），剩下的稍后再试即可。</p>
+      <h4>六、阅读正文与 PDF 清晰度截图</h4>
+      <p>组里的 <b>PDF / EPUB / MOBI / AZW3 / TXT</b> 可以直接在工具里读：分组行右侧的<b>「阅读正文」</b>按钮，或编辑抽屉里的同名按钮。
+      全部在浏览器本地解析，不上传、不联网；一个组里有多个文件时，阅读器右上角的下拉框可以换文件。</p>
+      <ul>
+        <li><b>PDF</b>：逐页渲染，可翻页、可缩放（100% 是「适应宽度」），滚到哪页就渲染哪页，几百页也不会卡死。</li>
+        <li><b>EPUB</b>：解 ZIP + 读 OPF 目录，按章节连续滚动，书里的图片会内联显示（离线可看）。</li>
+        <li><b>MOBI / AZW3</b>：PalmDOC 与 <b>HUFF/CDIC</b> 两种压缩都能解（kindlegen -c2 压的书就是后者，合集里很常见），
+          解出来是纯文字，只保证内容能核对，排版和原书不同；只有 DRM 加密的会明确提示读不了。</li>
+        <li><b>TXT</b>：UTF-8 读不出来会自动再试 GBK。</li>
+      </ul>
+      <p><b>PDF 要放一张清晰度截图：</b>不用打开阅读器，有独立的<b>「随机截图」</b>按钮——
+      分组行的相机图标、编辑抽屉「简介预览」下面、第 4 步发布卡片上，点一下就直接出图；
+      第 4 步工具栏还有<b>「补齐清晰度图（N）」</b>，把所有缺图的 PDF 挨个处理，左下角有进度条、随时可以停。
+      <b>「随机截图」</b>会先读出整本的总页数，从正文里真随机抽一页（跳过前面 2 页封面/版权页，也跳过几乎没字的空白页）；
+      阅读器里另有<b>「当前页」</b>，只截你正在看的那一页。截图按约 1600px 宽渲染成 PNG，传到你的兰空图床，然后在简介最上面
+      （封面下面）插入一段 <code>[b]清晰度参考 · 第 N / 总页数 页[/b]</code> 和 <code>[img]…[/img]</code>。
+      图床文件名会把空格换成 <code>-</code>，避免地址在空格处被截断导致图片 404。
+      第 4 步发布卡片上对已截过图的 PDF 会显示「换一张截图」，点一次重新抽一页。截图需要先配好图床，没配时会提示去「设置 → 图床」。</p>
+      <h4>七、做种路径（重要）</h4>
+      <p>种子里<b>完整保留导入时的目录结构</b>，一层都不会被删掉：根目录是原文件夹名
+      （如 <code>我的小书屋</code>），下面就是 <code>书名/子目录/文件名</code>。
+      这群种子都用同一个根目录，各自只包含本组的文件，所以把整个电子书包放在同一目录下，
+      用 qBittorrent 添加种子时选择该目录、并允许校验，就能一个目录同时为多个种子做种。</p>
+      <p>根目录名可以在「设置 → 种子 → 种子根目录名」里改（留空＝自动用原文件夹名）。
+      改了以后已生成的种子会失效，重新点「生成」即可。</p>
+      <h4>八、常见问题</h4>
+      <p><b>种子没有 Tracker 能正常做种吗？</b>可以。私有站上传种子后，站点生成的种子会自动带上你的 announce 和 passkey，
+      请从站点重新下载种子做种，不要用本地这份未带 tracker 的文件。</p>
+      <p><b>豆瓣抓取失败或超时？</b>豆瓣对高频访问有风控，歇一会儿再试，能用链接就别用书名搜；抓不到也不影响使用，粘贴 PT-Gen 文本一样能填。</p>
+      <p><b>链接打开后没有自动填写？</b>确认脚本已启用、且当前站点在脚本「已用站点」列表里（脚本靠这张表把域名认成 SoulVoice）。
+      另外链接被聊天工具、剪贴板截断也会导致解析失败——第 4 步的详情里会显示链接长度，超长就精简简介模板。
+      实在不行就点「一键补填」书签，它不依赖脚本，自己解析地址栏里的数据并填表——
+      连特别区电子书、语言（中文）、编码（副标题末尾的格式）、类别（按豆瓣标签）也一起选好。</p>
+      <p><b>种子校验失败？</b>检查文件是否被移动或改名；种子记录的是相对路径与文件字节，任何改动都会导致校验失败。</p>
+      <p><b>图床转存失败？</b>先点「测试并上传一张测试图」看返回：401 / 403 一般是令牌不对或没有上传权限；
+      返回一串 HTML 通常说明填的不是兰空 v1 接口地址。转存失败不影响发种，只是简介里继续引用豆瓣原图。</p>
+      <p><b>刷新页面会丢进度吗？</b>不会。分组、标题与简介、已生成的种子字节、查重与已发布标记都会存在这台电脑的浏览器里，
+      刷新、误关标签页、重启电脑后打开都能接上，还会回到上次所在的那一步。
+      <b>但文件本身不会被复制进浏览器</b>（那样会一直读写硬盘、占几 GB 空间）——所以刷新后如果还要重新生成种子或读正文，
+      需要按提示<b>重新指一下那个文件夹</b>：点「重新选择文件夹」，程序按「相对路径 + 大小」自动接回原来的记录，分组和标题都不会乱。
+      用「选择文件夹」按钮导入的，浏览器会记住目录句柄，下次打开点一下「用上次的目录」就行（第一次可能要你点一下授权）。
+      点第 1 步的<b>「清空重来」</b>才会删，换一个新包也会覆盖旧进度。这些都只在本机，不会上传。</p>
+      <p><b>要同时弄好几个包怎么办？</b>一个浏览器里只放得下一个包的进度，换包就把上一个盖掉了。
+      所以右上角有<b>「进度存档」</b>：走开之前先把当前包<b>导出</b>成一个 .json（书名、分组、标题、简介、种子、已发布标记都在里面，
+      不含电子书本体，一般几百 KB）；回来时<b>导入</b>它，页面刷新后按提示重新指一下文件夹，一切接着用。
+      导入会覆盖当前进度，要紧的话先把当前进度也导出一份。</p>
+      <p><b>书名被挪到最前面、原句还空了一块？</b>比如「…称之为“中国的《百年孤独》”…」变成了
+      「百年孤独 …称之为“中国的 ”…」。老逻辑见《》就当书名抽出来，原句就被挖了个洞。
+      现在只有《》在开头时才当书名，正文里提到的《别的书名》原样留在句中，「0001. 」这种批量编号也不再算进书名；
+      旧进度打开时会自动重解析一次，没生效就点第 2 步的「修复书名」。</p>
+      <p><b>分组不理想？</b>默认「每个文件一组」，勾选多行可以合并，抽屉里可以把文件拆出或移到别的分组。
+      文件名解析不准时不必改文件名，直接在抽屉里改标题、作者、简介就可以。</p>
+      <p><b>合规提醒：</b>请只发布你有权传播的内容，并遵守站点规则与所在地法律。本工具不会上传文件，也不保存你的账号密码。</p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn primary" id="btnHelpOk">知道了</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toastWrap"></div>
+
+<script src="store.js"></script>
+<script src="app.js"></script>
+<script src="reader.js"></script>
+</body>
+</html>
