@@ -1301,6 +1301,8 @@ async function shotAllPdfGroups() {
 const RD_TOC_MARK = /(^|[\s　])(目\s*录|contents|table of contents)$/i;
 const RD_TOC_STOP = /^(cover|contents|目\s*录|图书在版编目|版\s*权|书名页|目录页|copyright|title page)$/i;
 const RD_CHAPTER = /^第[〇零一二三四五六七八九十百千0-9]{1,5}[章节回卷篇部]/;
+/* 没写章节名的页，Kindle 目录里就印成「无标题」，当分册名收进去纯属噪声 */
+const RD_TOC_NO_NAME = /^(无标题|無標題|未命名|无名|无题|untitled|untitled document|document|正文|全文|text)$/i;
 
 /* Kindle 的正文 HTML 拍平成「一行一段」，标签当分隔符，别把 <p>书名</p> 拼成一句 */
 function rdHtmlToLines(text) {
@@ -1326,6 +1328,7 @@ function rdGuessVolumes(text, opt) {
   const out = [];
   for (let i = start; i < lines.length && out.length < max; i++) {
     const s = lines[i];
+    if (RD_TOC_NO_NAME.test(s)) continue;                                // 「无标题」这类占位名直接跳过
     if (/^\d{1,4}$/.test(s)) { if (out.length) break; continue; }        // 页码 / 章节编号
     if (RD_TOC_STOP.test(s)) { if (out.length) break; continue; }
     if (RD_CHAPTER.test(s)) { if (out.length) break; continue; }

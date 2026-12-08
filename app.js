@@ -1535,12 +1535,20 @@ function mergeVolumes(items) {
   return out;
 }
 
+/* 目录里没写章节名的页（Kindle 印成「无标题」）当成空行，不占分册位、不进简介 */
+const SET_NO_NAME = /^(无标题|無標題|未命名|无名|无题|untitled|untitled document|document|正文|全文|text)$/i;
+
+function setItemIsBlank(title) {
+  const t = String(title || '').trim();
+  return !t || SET_NO_NAME.test(t);
+}
+
 function setItemsOf(g) {
   const items = setLinesOf(g).map((line) => {
     const i = line.indexOf('｜');
     if (i < 0) return { title: line, sub: '' };
     return { title: line.slice(0, i).trim(), sub: line.slice(i + 1).trim() };
-  }).filter(it => it.title);
+  }).filter(it => !setItemIsBlank(it.title));
   return (g && g.setMerge !== false) ? mergeVolumes(items) : items;
 }
 
@@ -1575,11 +1583,14 @@ function setIntroBlock(g) {
 
 function setIntroOpts(g) {
   const o = (g && g.setOpts) || {};
+  /* v2 之前「条目信息」默认是关的，老存档里的 false 不是用户选的，统一按新默认（开）算 */
+  const v2 = o.v === 2;
   return {
     list: o.list !== false,
     title: o.title !== false,
-    meta: !!o.meta,
-    link: o.link !== false       // 豆瓣链接：默认带上，个别站不想放可以直接关掉
+    cover: v2 ? o.cover !== false : true,   // 每册海报：默认带，简介里有图才好认
+    meta: v2 ? o.meta !== false : true,     // 豆瓣条目信息：默认带，这些字段本来就是要进简介的
+    link: o.link !== false                  // 豆瓣链接：默认带上，个别站不想放可以直接关掉
   };
 }
 
@@ -1604,6 +1615,14 @@ function setMetaLines(m, o) {
   return L;
 }
 
+/* 分册海报地址：优先图床（豆瓣原图有防盗链，时间久了会裂图），没有就用豆瓣原图 */
+function setCoverOf(b) {
+  if (!b) return '';
+  const hosted = String(b.cv || '').trim();
+  if (hosted) return hosted;
+  return String((b.m && b.m.cover) || '').trim();
+}
+
 /* 把 setBooks 和分册清单对齐：册名保留已抓的正文，清单里删掉的册一起丢掉 */
 function setSyncBooks(g) {
   if (!g) return [];
@@ -1620,6 +1639,7 @@ function setSyncBooks(g) {
       i: (o && o.i) || '',
       on: !(o && o.on === false),
       m: (o && o.m) || null,
+      cv: (o && o.cv) || '',        // 已转存到图床的海报地址
       src: (o && o.src) || ''
     };
   });
@@ -1643,10 +1663,13 @@ function setIntroText(g, opts) {
     L.push('');
   }
   withI.forEach(({ b, n }) => {
+    const cv = setCoverOf(b);
+    if (o.cover && cv) L.push(`[img]${cv}[/img]`);
     if (o.title) L.push(`[b]${n}. ${b.t}[/b]`);
-    if (o.meta) {
+    if (o.meta && b.m) {
       const ml = setMetaLines(b.m, { link: o.link });
-      if (ml.length) { ml.forEach(s => L.push(s)); L.push(''); }
+      if (ml.length) ml.forEach(s => L.push(s));
+      L.push('');
     } else if (o.link && b.m && b.m.url) {
       L.push('◎豆瓣链接　' + b.m.url);
       L.push('');
@@ -1719,27 +1742,20 @@ function smBadgeOf(b) {
   return `<span class="sm-badge is-ok">${src} · ${fmtInt(len)} 字</span>`;
 }
 
-/* 一行小字：这条豆瓣词条的关键信息，用来确认抓的是不是同一本书 */
+/* 一行小字：只核对「抓的是不是同一本书」（词条名 / 年 / 出版社 / 评分）。
+   原作名、译者、页数、定价这些是简介正文里要用的，这里不再摊开显示 */
 function smMetaLine(b) {
   const m = b.m;
   if (!m) return '';
-  const bits = [];
-  if (m.original) bits.push('原作名 ' + m.original);
-  if (m.translators) bits.push('译 ' + m.translators);
-  if (m.publisher) bits.push(m.publisher);
-  if (m.year) bits.push(m.year);
-  if (m.pages) bits.push(m.pages + ' 页');
-  if (m.price) bits.push(m.price);
-  if (m.binding) bits.push(m.binding);
-  if (m.isbn) bits.push('ISBN ' + m.isbn);
-  if (m.series) bits.push(m.series);
-  if (m.rating) bits.push(m.rating + ' 分' + (m.votes ? `（${fmtInt(m.votes)} 人）` : ''));
   const fit = metaTitleFits(b.t, m.title);
-  const name = m.title && m.title !== b.t ? `词条「${m.title}」` : '';
+  const bits = [];
+  if (m.year) bits.push(m.year);
+  if (m.publisher) bits.push(m.publisher);
+  if (m.rating) bits.push(m.rating + ' 分' + (m.votes ? `（${fmtInt(m.votes)} 人）` : ''));
+  const name = m.title ? `词条「${m.title}」` : '豆瓣词条';
   return `<div class="sm-meta${fit ? '' : ' is-off'}">`
-    + (name ? `<b>${esc(name)}</b>` : '')
-    + (name && bits.length ? ' · ' : '')
-    + esc(bits.join(' · '))
+    + `<b>${esc(name)}</b>`
+    + (bits.length ? ' · ' + esc(bits.join(' · ')) : '')
     + (fit ? '' : '<span class="sm-warn">词条可能不对</span>')
     + `<a href="#" data-act="switch">换词条</a>`
     + '</div>'
@@ -1747,6 +1763,18 @@ function smMetaLine(b) {
     + '<input type="text" data-act="switch-q" spellcheck="false" placeholder="豆瓣链接 / 豆瓣 ID / 换个别名搜，如「魍魉之匣 京极夏彦」">'
     + '<button class="btn small primary" data-act="switch-go">抓这条</button>'
     + '<button class="btn small ghost" data-act="switch-cancel">取消</button>'
+    + '</div>';
+}
+
+/* 每册一张小海报：有图就显示；图裂了 / 没图都留占位文字，行高不跳 */
+function smShotHTML(b) {
+  const cv = setCoverOf(b);
+  if (!cv) return '<div class="sm-shot is-none" title="还没有封面：点「抓」拿到豆瓣条目后就有"><span>无<br>封面</span></div>';
+  const tip = b.cv ? '已转存图床，简介里用的是这个地址' : '豆瓣原图（有防盗链，建议点「转存图床」）';
+  return `<div class="sm-shot${b.cv ? ' is-hosted' : ''}" title="${tip}">`
+    + '<span class="sm-shot-ph">图<br>裂了</span>'
+    + `<img src="${esc(coverSrc(cv))}" alt="" loading="lazy" referrerpolicy="no-referrer"`
+    + ' onerror="this.remove()">'
     + '</div>';
 }
 
@@ -1761,12 +1789,17 @@ function renderSmList(g) {
   $('smList').innerHTML = books.map((b, i) => `
     <div class="sm-row${b.on ? '' : ' is-off'}" data-i="${i}">
       <label title="勾上才会放进简介"><input type="checkbox" data-act="on"${b.on ? ' checked' : ''}></label>
+      ${smShotHTML(b)}
       <div class="sm-main">
         <div class="sm-name"><span>${i + 1}. ${esc(b.t)}</span>${smBadgeOf(b)}</div>
         ${smMetaLine(b)}
         <textarea data-act="intro" rows="4" spellcheck="false" placeholder="这一册的简介正文：可以点右边的「抓」，也可以直接粘贴 / 手打">${esc(b.i || '')}</textarea>
       </div>
-      <button class="btn small" data-act="grab" title="按书名去豆瓣抓这一册的简介和条目信息">抓</button>
+      <div class="sm-acts">
+        <button class="btn small" data-act="grab" title="按书名去豆瓣抓这一册的简介、条目信息和封面">抓</button>
+        <button class="btn small ghost" data-act="host"${b.cv || !setCoverOf(b) ? ' disabled' : ''}
+          title="${b.cv ? '海报已转存' : (setCoverOf(b) ? '把豆瓣原图传到自己的图床，简介里就不会裂图' : '先点「抓」拿到封面')}">${b.cv ? '已转存' : '转存图床'}</button>
+      </div>
     </div>`).join('');
   updateSmCounts(g);
 }
@@ -1792,6 +1825,7 @@ function openSetModal() {
   const o = setIntroOpts(g);
   $('smWithList').checked = o.list;
   $('smWithTitle').checked = o.title;
+  $('smWithCover').checked = o.cover;
   $('smWithMeta').checked = o.meta;
   $('smWithLink').checked = o.link;
   const name = String(g.title || g.name || '').trim();
@@ -1846,6 +1880,7 @@ function bookMetaLite(meta, id) {
     series: meta.series || '',
     rating: meta.rating || '',
     votes: meta.votes || '',
+    cover: meta.cover || '',
     url: meta.url || (meta.id ? `${DOUBAN_API}/subject/${meta.id}/` : '')
   };
   Object.keys(m).forEach((k) => { if (!m[k]) delete m[k]; });
@@ -1899,9 +1934,9 @@ function metaTitleFits(bookTitle, metaTitle) {
    已经有简介但没条目信息的册，只补条目、不动手写的简介 */
 async function grabAllSetIntros(g) {
   const todo = (g.setBooks || [])
-    .filter(b => !String(b.i || '').trim() || !b.m)
+    .filter(b => !String(b.i || '').trim() || !b.m || !setCoverOf(b))   // 缺简介 / 缺条目 / 缺海报都补
     .map(b => ({ t: b.t, metaOnly: !!String(b.i || '').trim() }));
-  if (!todo.length) { toast('每一册都有简介和条目信息了', 'ok'); return; }
+  if (!todo.length) { toast('每一册的简介、条目信息和海报都有了', 'ok'); return; }
   if (!proxyReady()) {
     smStatus('抓取服务没启动：用「启动-…bat」打开才有本地抓取，也可以手动粘贴简介', 'err');
     toast('抓取服务没启动，只能手动粘贴简介', 'warn');
@@ -1940,6 +1975,50 @@ async function grabAllSetIntros(g) {
   }
 }
 
+/* 每册海报转存到自己的图床：豆瓣原图有防盗链、几个月就会裂图。
+   hosted 地址存在 b.cv，排版时优先用它；同一张图按原地址缓存，不会重复上传 */
+async function hostSetCovers(g, only) {
+  if (!g) return 0;
+  if (!lskyConfigured()) { toast(LSKY_HINT, 'warn'); return 0; }
+  const books = (only ? [only] : (g.setBooks || [])).filter(b => setCoverOf(b) && !b.cv);
+  if (!books.length) { toast(only ? '这册的海报已经转存过了' : '每册的海报都已经转存过了', 'ok'); return 0; }
+  const api = String(S.settings.lskyApi).trim();
+  const token = String(S.settings.lskyToken).trim();
+  const cache = hostCache();
+  let ok = 0, fail = 0, lastErr = '';
+  SM.busy = true;
+  try {
+    for (let i = 0; i < books.length; i++) {
+      const b = books[i];
+      const src = String((b.m && b.m.cover) || '').trim();
+      if (books.length > 1) smStatus(`转存海报 ${i + 1} / ${books.length}：${b.t}`);
+      try {
+        if (src && cache[src]) b.cv = cache[src];
+        else {
+          const j = await lskyRequest({ api, token, url: src });
+          b.cv = j.url;
+          if (src) { cache[src] = j.url; saveHostCache(cache); }
+        }
+        ok++;
+      } catch (e) {
+        fail++;
+        lastErr = (e && e.message) || String(e);
+      }
+      await new Promise(r => setTimeout(r, 180));
+    }
+  } finally {
+    SM.busy = false;
+  }
+  const cur = groupById(SM.gid) || g;
+  renderSmList(cur);
+  rebuildSmLayout(false);
+  updateSetIntroNote(cur);
+  scheduleSave(400);
+  if (books.length > 1) smStatus(`海报转存完成：成功 ${ok} 张${fail ? `，失败 ${fail} 张（${lastErr}）` : ''}`, fail ? 'err' : '');
+  toast(`海报转存完成：成功 ${ok} 张${fail ? `，${fail} 张失败（${lastErr}）` : ''}`, fail ? 'err' : 'ok');
+  return ok;
+}
+
 /* 把排版区写进本组简介 */
 function writeSetIntro() {
   const g = groupById(SM.gid) || groupById(S.activeGid);
@@ -1956,6 +2035,16 @@ function writeSetIntro() {
   g.setIntroIn = true;
   g.setIntroAuto = SM.dirty ? '' : txt;   // 手改过就不再自动重排，免得把改动冲掉
   g.edited = true;
+  /* 本组还没有海报时，用第一册的豆瓣封面顶上：种子简介开头那张图不能空着 */
+  if (!String(g.cover || '').trim()) {
+    const first = (g.setBooks || []).find(b => b.on && String(b.i || '').trim()) || (g.setBooks || [])[0];
+    const cv = String((first && first.m && first.m.cover) || '').trim();
+    if (cv) {
+      g.cover = cv;
+      g.coverHosted = String((first && first.cv) || '').trim() || hostCache()[cv] || '';
+      if ($('dCover')) $('dCover').value = g.cover;
+    }
+  }
   if ($('dIntro')) $('dIntro').value = txt;
   updateDrawerPreview();
   updateSetIntroNote(g);
@@ -2023,7 +2112,7 @@ async function detectSet(g) {
   if (btn) { btn.disabled = true; btn.textContent = '识别中…'; }
   try {
     if (!window.rdDetectVolumes) throw new Error('阅读器脚本没加载，刷新一下页面');
-    const names = await window.rdDetectVolumes(f.file);
+    const names = (await window.rdDetectVolumes(f.file)).filter(n => !setItemIsBlank(n));
     if (!names.length) {
       toast('这本的目录认不出来（可能是图片目录或只有页码），手动填一下分册名', 'err');
       return;
@@ -4600,13 +4689,15 @@ function bind() {
     toast('已按选项重排', 'ok');
   });
 
-  ['smWithList', 'smWithTitle', 'smWithMeta', 'smWithLink'].forEach((id) => {
+  ['smWithList', 'smWithTitle', 'smWithCover', 'smWithMeta', 'smWithLink'].forEach((id) => {
     $(id).addEventListener('change', () => {
       const g = groupById(SM.gid);
       if (!g) return;
       g.setOpts = {
+        v: 2,
         list: $('smWithList').checked,
         title: $('smWithTitle').checked,
+        cover: $('smWithCover').checked,
         meta: $('smWithMeta').checked,
         link: $('smWithLink').checked
       };
@@ -4615,6 +4706,11 @@ function bind() {
       if (g.setIntroIn && String(g.intro || '') === String(g.setIntroAuto || '')) refreshSetIntroIfAuto(g);
       scheduleSave(400);
     });
+  });
+
+  $('btnSmHost').addEventListener('click', () => {
+    const g = groupById(SM.gid);
+    if (g) hostSetCovers(g);
   });
 
   $('btnSmAll').addEventListener('click', () => {
@@ -4717,12 +4813,20 @@ function bind() {
       return;
     }
 
-    const btn = e.target.closest('button[data-act="grab"], button[data-act="switch-go"]');
+    const btn = e.target.closest('button[data-act="grab"], button[data-act="switch-go"], button[data-act="host"]');
     if (!btn) return;
     const isSwitch = btn.dataset.act === 'switch-go';
     const row = btn.closest('.sm-row');
     const b = (g0.setBooks || [])[Number(row && row.dataset.i)];
     if (!b) return;
+
+    /* 单册海报转存：不用等抓简介那一套，传完只换这一册的图 */
+    if (btn.dataset.act === 'host') {
+      btn.disabled = true;
+      btn.textContent = '转存中…';
+      await hostSetCovers(g0, b);
+      return;
+    }
     let q = '';
     if (isSwitch) {
       const inp = row.querySelector('input[data-act="switch-q"]');

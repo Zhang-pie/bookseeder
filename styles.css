@@ -1270,7 +1270,7 @@ body.reader-open { overflow: hidden; }
   max-height: 50vh; overflow-y: auto; padding-right: 4px;
 }
 .sm-row {
-  display: grid; grid-template-columns: 18px minmax(0, 1fr) auto;
+  display: grid; grid-template-columns: 18px 56px minmax(0, 1fr) auto;
   gap: 8px; align-items: start;
   border: 1px solid var(--line); border-radius: 10px;
   padding: 8px 10px; background: var(--surface);
@@ -1278,6 +1278,22 @@ body.reader-open { overflow: hidden; }
 .sm-row.is-off { opacity: .55; }
 .sm-row > label { margin-top: 3px; }
 .sm-row input[type="checkbox"] { width: auto; margin: 0; }
+/* 每册海报缩略图：固定 56×80，图裂了露出下面的占位文字，行高不跳 */
+.sm-shot {
+  position: relative;
+  width: 56px; height: 80px; border-radius: 6px; overflow: hidden;
+  background: var(--surface-soft); border: 1px solid var(--line);
+  display: flex; align-items: center; justify-content: center;
+}
+.sm-shot img { position: relative; z-index: 1; width: 100%; height: 100%; object-fit: cover; display: block; }
+.sm-shot > span {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-size: 10px; line-height: 1.35; color: var(--muted-2); text-align: center;
+}
+.sm-shot.is-none { border-style: dashed; }
+.sm-shot.is-hosted { border-color: var(--accent-line); }
+.sm-acts { display: flex; flex-direction: column; gap: 5px; align-items: stretch; }
+.sm-acts .btn { white-space: nowrap; }
 .sm-main { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .sm-name {
   display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap;
