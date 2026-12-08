@@ -462,10 +462,12 @@
         <textarea id="dSetList" rows="5" placeholder="一行一本，例如：&#10;姑获鸟之夏&#10;魍魉之匣（上）&#10;想单独写副标题就写「书名｜副标题」（全角竖线）"></textarea>
         <div class="set-tools">
           <button class="btn small primary" id="btnSetApply">用 &amp; 填进标题和副标题</button>
+          <button class="btn small" id="btnSetIntro">分册简介排版…</button>
           <span class="set-note" id="dSetNote"></span>
         </div>
+        <span class="set-note" id="dSetIntroNote"></span>
       </div>
-      <span class="help">合集生效后：<b>标题</b>＝各册书名用 <b>&amp;</b> 连接，<b>副标题</b>＝各册副标题用 <b>&amp;</b> 连接（没写副标题就自动补「作者 | 年 | 出版社 | 格式（共 N 册）」），<b>简介</b>最上面会多一段「本合集共 N 册」的清单。清单存在进度里，导出/导入进度不会丢。</span>
+      <span class="help">合集生效后：<b>标题</b>＝各册书名用 <b>&amp;</b> 连接，<b>副标题</b>＝各册副标题用 <b>&amp;</b> 连接（没写副标题就自动补「作者 | 年 | 出版社 | 格式（共 N 册）」）。点「分册简介排版…」可以给每一册单独抓一段简介正文，再按顺序排成一份完整的合集简介写进本组。清单和分册简介都进进度存档，导出/导入不会丢。</span>
     </div>
     <div class="field">
       <label>封面图（放在简介最上面）</label>
@@ -579,6 +581,56 @@
     </div>
     <div class="modal-foot">
       <button class="btn ghost" id="btnProjOk">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 合集：分册简介排版 -->
+<div class="modal-mask" id="setMask" hidden>
+  <div class="modal sm-modal">
+    <div class="modal-head">
+      <h3>合集简介排版</h3>
+      <button class="icon-btn" id="btnSmClose" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="sm-bar">
+        <div class="sm-bar-main">
+          <b id="smTitle">合集</b>
+          <span class="sm-note" id="smStatus"></span>
+        </div>
+        <div class="sm-bar-acts">
+          <button class="btn small" id="btnSmAll">全选</button>
+          <button class="btn small" id="btnSmNone">全不选</button>
+          <button class="btn small primary" id="btnSmGrab">抓没抓的简介</button>
+          <button class="btn small danger-text" id="btnSmClear">清空正文</button>
+        </div>
+      </div>
+      <p class="sm-tip">左边每册一段简介正文（可以抓豆瓣，也可以直接粘贴/手打）；勾上的才会进右边的排版区。
+        右边可以随便改，最后点「写入简介」替换本组的简介正文。</p>
+
+      <div class="sm-cols">
+        <div class="sm-col">
+          <div class="sm-col-head">分册 <span id="smCount"></span></div>
+          <div class="sm-list" id="smList"></div>
+        </div>
+        <div class="sm-col">
+          <div class="sm-col-head">
+            排版区
+            <span class="sm-note" id="smLen"></span>
+          </div>
+          <textarea id="smLayout" spellcheck="false" placeholder="勾上左边的分册，这里会自动按顺序排好"></textarea>
+          <div class="sm-opts">
+            <label><input type="checkbox" id="smWithList" checked> 开头列「本合集共 N 册」</label>
+            <label><input type="checkbox" id="smWithTitle" checked> 每册前加 [b]书名[/b]</label>
+            <label><input type="checkbox" id="smWithMeta"> 带上出版社 / 年份 / 评分</label>
+            <button class="btn small ghost" id="btnSmRebuild">按选项重排</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" id="btnSmCancel">取消</button>
+      <button class="btn primary" id="btnSmWrite">写入简介</button>
     </div>
   </div>
 </div>

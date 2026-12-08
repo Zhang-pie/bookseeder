@@ -585,7 +585,8 @@ const PROJ_GROUP_FIELDS = [
   'id', 'name', 'fileIds', 'author', 'series', 'title', 'subtitle',
   'cover', 'coverHosted', 'book', 'intro', 'typeValue', 'edited', 'manual',
   'publisher', 'deduped', 'pdfShot', 'published',
-  'setOn', 'setList', 'setMerge'      // 合集（一个文件装多本）的清单
+  'setOn', 'setList', 'setMerge',   // 合集（一个文件装多本）的清单
+  'setBooks', 'setOpts', 'setIntroIn', 'setIntroAuto'   // 合集：各册简介正文与排版结果
 ];
 
 function bytesToBase64(u8) {
@@ -1549,11 +1550,304 @@ function setItemsOn(g) {
 }
 
 function setIntroBlock(g) {
+  if (!g) return '';
+  /* 各册简介已经排进 g.intro 了，这里再插一遍清单就成了重复 */
+  const books = Array.isArray(g.setBooks) ? g.setBooks : [];
+  if (g.setIntroIn && books.some(b => String(b.i || '').trim())) return '';
   const items = setItemsOn(g);
   if (!items.length) return '';
   const lines = items.map((it, i) => `${i + 1}. ${it.title}`);
   return `[b]本合集共 ${items.length} 册[/b]\n${lines.join('\n')}`;
 }
+
+/* ---------------- 合集：分册简介排版 ----------------
+ *
+ * 光列个书名说不清里面是什么，「（套装16册）」这种包得把每本书的简介正文也带上。
+ * 做法：分册清单 → 每册配一段简介（抓豆瓣 / 手打 / 粘贴）→ 勾选要放进简介的那几册
+ *      → 排版区按顺序拼成一份完整简介 → 写入本组简介。
+ *
+ * 数据：
+ *   g.setBooks   [{ t 册名, s 副标题, i 简介正文, on 是否放进简介, m 出版社/年份/评分, src }]
+ *   g.setOpts    { list 开头列册数清单, title 每册加小标题, meta 带出版信息 }
+ *   g.setIntroIn 简介正文里已经排进各册简介（为真时不再重复插「本合集共 N 册」清单）
+ *   g.setIntroAuto 上次自动排出的全文，用来判断 g.intro 有没有被手改过
+ */
+
+function setIntroOpts(g) {
+  const o = (g && g.setOpts) || {};
+  return { list: o.list !== false, title: o.title !== false, meta: !!o.meta };
+}
+
+/* 把 setBooks 和分册清单对齐：册名保留已抓的正文，清单里删掉的册一起丢掉 */
+function setSyncBooks(g) {
+  if (!g) return [];
+  if (!g.setOn) return Array.isArray(g.setBooks) ? g.setBooks : [];
+  const old = new Map();
+  (Array.isArray(g.setBooks) ? g.setBooks : []).forEach((b) => {
+    if (b && b.t) old.set(String(b.t), b);
+  });
+  const next = setItemsOn(g).map((it) => {
+    const o = old.get(it.title);
+    return {
+      t: it.title,
+      s: it.sub || (o && o.s) || '',
+      i: (o && o.i) || '',
+      on: !(o && o.on === false),
+      m: (o && o.m) || null,
+      src: (o && o.src) || ''
+    };
+  });
+  g.setBooks = next;
+  if (!next.length) { g.setIntroIn = false; g.setIntroAuto = ''; }
+  return next;
+}
+
+/* 排版：按清单顺序拼成一段简介。勾选框只管「这一册的正文要不要」，
+   册数清单和编号始终按完整分册走，否则「本合集共 N 册」会和实际册数对不上 */
+function setIntroText(g, opts) {
+  const o = Object.assign(setIntroOpts(g), opts || {});
+  const all = Array.isArray(g.setBooks) ? g.setBooks : [];
+  const withI = [];
+  all.forEach((b, i) => { if (b.on && String(b.i || '').trim()) withI.push({ b, n: i + 1 }); });
+  if (!withI.length) return '';
+  const L = [];
+  if (o.list) {
+    L.push(`[b]本合集共 ${all.length} 册[/b]`);
+    all.forEach((b, i) => L.push(`${i + 1}. ${b.t}${b.s ? '：' + b.s : ''}`));
+    L.push('');
+  }
+  withI.forEach(({ b, n }) => {
+    if (o.title) L.push(`[b]${n}. ${b.t}[/b]`);
+    if (o.meta && b.m) {
+      const add = (k, v) => { if (v) L.push('◎' + k + '　' + v); };
+      add('出版社', b.m.publisher);
+      add('出版年', b.m.year);
+      add('豆瓣评分', b.m.rating ? `${b.m.rating}${b.m.votes ? `（${b.m.votes} 人评价）` : ''}` : '');
+      L.push('');
+    }
+    L.push(String(b.i).trim());
+    L.push('');
+  });
+  return L.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/* 分册清单、合并开关一变，自动排过的那份简介跟着重排（手改过的不动） */
+function refreshSetIntroIfAuto(g) {
+  if (!g || !g.setIntroIn || !g.setIntroAuto) return false;
+  if (String(g.intro || '') !== String(g.setIntroAuto)) return false;
+  const txt = setIntroText(g, setIntroOpts(g));
+  if (!txt) return false;
+  g.intro = txt;
+  g.setIntroAuto = txt;
+  if (S.activeGid === g.id && $('dIntro')) $('dIntro').value = txt;
+  updateDrawerPreview();
+  return true;
+}
+
+/* 抽屉里那行提示：抓了几册、排进简介没有 */
+function updateSetIntroNote(g) {
+  const el = $('dSetIntroNote');
+  if (!el) return;
+  if (!g || !g.setOn) { el.textContent = ''; return; }
+  const books = (Array.isArray(g.setBooks) ? g.setBooks : []);
+  if (!books.length) { el.textContent = ''; return; }
+  const got = books.filter(b => String(b.i || '').trim()).length;
+  const on = books.filter(b => b.on).length;
+  el.innerHTML = got
+    ? `分册简介：<b>${got}</b> / ${books.length} 册已填（勾选 ${on} 册）`
+      + (g.setIntroIn ? ` · 简介里已排入约 <b>${fmtInt(String(g.intro || '').length)}</b> 字` : ' · 点「分册简介排版…」排进简介')
+    : `分册简介还没抓（共 ${books.length} 册）· 点「分册简介排版…」可以一次抓齐`;
+}
+
+/* ---------------- 分册简介弹窗 ---------------- */
+
+const SM = { gid: '', dirty: false, busy: false, timer: 0 };
+
+function smStatus(text, kind) {
+  const el = $('smStatus') || $('smNote');
+  if (!el) return;
+  el.textContent = text || '';
+  el.classList.toggle('set-warn', kind === 'err');
+}
+
+function updateSmCounts(g) {
+  const books = (g && g.setBooks) || [];
+  const got = books.filter(b => String(b.i || '').trim()).length;
+  const on = books.filter(b => b.on).length;
+  const txt = $('smLayout') ? $('smLayout').value : '';
+  if ($('smCount')) $('smCount').textContent = `（${books.length} 册，勾选 ${on} 册，已填 ${got} 册）`;
+  if ($('smLen')) {
+    $('smLen').textContent = `约 ${fmtInt(txt.length)} 字` + (SM.dirty ? ' · 已手改' : '')
+      + (txt.length > 20000 ? ' · 偏长，站点可能截断' : '');
+  }
+}
+
+function smBadgeOf(b) {
+  const len = String(b.i || '').trim().length;
+  if (!len) return '<span class="sm-badge">还没有简介</span>';
+  const src = b.src === 'douban' ? '豆瓣' : '已填';
+  return `<span class="sm-badge is-ok">${src} · ${fmtInt(len)} 字</span>`;
+}
+
+function renderSmList(g) {
+  const books = (g && g.setBooks) || [];
+  if ($('smCount')) $('smCount').textContent = `（${books.length} 册）`;
+  if (!books.length) {
+    $('smList').innerHTML = '<div class="sm-empty">分册清单是空的。先关掉这里，在抽屉里点「从正文目录识别」，或一行一本手动填。</div>';
+    updateSmCounts(g);
+    return;
+  }
+  $('smList').innerHTML = books.map((b, i) => `
+    <div class="sm-row${b.on ? '' : ' is-off'}" data-i="${i}">
+      <label title="勾上才会放进简介"><input type="checkbox" data-act="on"${b.on ? ' checked' : ''}></label>
+      <div class="sm-main">
+        <div class="sm-name"><span>${i + 1}. ${esc(b.t)}</span>${smBadgeOf(b)}</div>
+        <textarea data-act="intro" rows="4" spellcheck="false" placeholder="这一册的简介正文：可以点右边的「抓」，也可以直接粘贴 / 手打">${esc(b.i || '')}</textarea>
+      </div>
+      <button class="btn small" data-act="grab" title="按书名去豆瓣抓这一册的简介">抓</button>
+    </div>`).join('');
+  updateSmCounts(g);
+}
+
+function rebuildSmLayout(force) {
+  const g = groupById(SM.gid);
+  if (!g) return;
+  if (!force && SM.dirty) return;
+  const txt = setIntroText(g, setIntroOpts(g));
+  $('smLayout').value = txt;
+  SM.dirty = false;
+  updateSmCounts(g);
+}
+
+function openSetModal() {
+  const g = groupById(S.activeGid);
+  if (!g) return;
+  if (!g.setOn) { toast('先勾上「这个文件是合集」', 'warn'); return; }
+  const books = setSyncBooks(g);
+  if (!books.length) { toast('分册清单还是空的：先点「从正文目录识别」，或一行一本填上', 'warn'); return; }
+  SM.gid = g.id;
+  SM.dirty = false;
+  const o = setIntroOpts(g);
+  $('smWithList').checked = o.list;
+  $('smWithTitle').checked = o.title;
+  $('smWithMeta').checked = o.meta;
+  const name = String(g.title || g.name || '').trim();
+  $('smTitle').textContent = name.length > 42 ? name.slice(0, 42) + '…' : name;
+  smStatus('');
+  $('setMask').hidden = false;
+  renderSmList(g);
+  rebuildSmLayout(true);
+  setTimeout(() => { const t = $('smLayout'); if (t) t.scrollTop = 0; }, 40);
+}
+
+function closeSetModal() {
+  if (SM.busy) { toast('正在抓简介，等这一轮抓完再关', 'warn'); return; }
+  $('setMask').hidden = true;
+  SM.gid = '';
+  SM.dirty = false;
+}
+
+/* 豆瓣：书名 → 条目 → 结构化字段（只取这一册要用的，抓 16 册也不会把存档撑大） */
+async function fetchBookMetaLite(q) {
+  const kw = String(q || '').trim();
+  if (!kw) return null;
+  let id = doubanIdOf(kw);
+  if (!id) {
+    const list = await doubanSearch(kw);
+    if (!list.length) return null;
+    id = list[0].id;
+  }
+  const url = `${DOUBAN_API}/subject/${id}/`;
+  const html = await proxyFetch(url);
+  const meta = parseDoubanBook(html, url);
+  if (!meta.title) throw new Error('豆瓣页面解析失败（可能被风控）');
+  meta.id = id;
+  return meta;
+}
+
+/* 抓一册的简介正文；返回 true 表示抓到了 */
+async function grabSetIntro(g, book) {
+  if (!proxyReady()) {
+    throw new Error('抓取服务没启动：用「启动-聆音club拆书籍大包工具.bat」打开会自动启用本地抓取');
+  }
+  const meta = await fetchBookMetaLite(book.t);
+  if (!meta) return false;
+  const intro = String(meta.intro || '').trim() || metaToIntro(meta).trim();
+  if (!intro) return false;
+  book.i = intro;
+  book.src = 'douban';
+  book.m = {
+    publisher: meta.publisher || '',
+    year: meta.year || '',
+    rating: meta.rating || '',
+    votes: meta.votes || ''
+  };
+  return true;
+}
+
+/* 一次抓完还没填的册：逐本抓，中间停一下，避免被豆瓣风控 */
+async function grabAllSetIntros(g) {
+  const todo = (g.setBooks || []).filter(b => !String(b.i || '').trim()).map(b => b.t);
+  if (!todo.length) { toast('每一册都有简介了', 'ok'); return; }
+  if (!proxyReady()) {
+    smStatus('抓取服务没启动：用「启动-…bat」打开才有本地抓取，也可以手动粘贴简介', 'err');
+    toast('抓取服务没启动，只能手动粘贴简介', 'warn');
+    return;
+  }
+  const btn = $('btnSmGrab');
+  SM.busy = true;
+  if (btn) { btn.disabled = true; btn.textContent = '抓取中…'; }
+  let ok = 0, fail = 0;
+  try {
+    for (let i = 0; i < todo.length; i++) {
+      const t = todo[i];
+      smStatus(`正在抓第 ${i + 1} / ${todo.length} 册：${t}`);
+      const book = (g.setBooks || []).find(b => b.t === t);
+      if (book) {
+        try {
+          if (await grabSetIntro(g, book)) ok++; else fail++;
+        } catch (e) { fail++; }
+      } else { fail++; }
+      renderSmList(g);
+      rebuildSmLayout(false);
+      scheduleSave(500);
+      if (i < todo.length - 1) await new Promise(r => setTimeout(r, 1300));
+    }
+    smStatus(`抓完：成功 ${ok} 册${fail ? `，没抓到 ${fail} 册（可手动粘贴）` : ''}`);
+    toast(`抓完：成功 ${ok} 册${fail ? `，${fail} 册没抓到` : ''}`, fail ? 'warn' : 'ok');
+  } finally {
+    SM.busy = false;
+    if (btn) { btn.disabled = false; btn.textContent = '抓没抓的简介'; }
+    updateSetIntroNote(groupById(SM.gid) || groupById(S.activeGid));
+    scheduleSave(300);
+  }
+}
+
+/* 把排版区写进本组简介 */
+function writeSetIntro() {
+  const g = groupById(SM.gid) || groupById(S.activeGid);
+  if (!g) return;
+  const txt = String($('smLayout').value || '').trim();
+  if (!txt) { smStatus('排版区是空的：先勾几册，或抓一下简介', 'err'); return; }
+  const prev = String(g.intro || '');
+  const mine = g.setIntroIn && prev === String(g.setIntroAuto || '');
+  if (prev && !mine) {
+    if (!confirm('本组现在的简介不是这里排出来的，写入会整段替换掉（封面、清晰度参考这些由模板负责，不受影响）。继续吗？')) return;
+  }
+  const got = (g.setBooks || []).filter(b => b.on && String(b.i || '').trim()).length;
+  g.intro = txt;
+  g.setIntroIn = true;
+  g.setIntroAuto = SM.dirty ? '' : txt;   // 手改过就不再自动重排，免得把改动冲掉
+  g.edited = true;
+  if ($('dIntro')) $('dIntro').value = txt;
+  updateDrawerPreview();
+  updateSetIntroNote(g);
+  scheduleSave(300);
+  closeSetModal();
+  toast(`已把 ${got} 册的简介排进本组简介（约 ${fmtInt(txt.length)} 字）`, 'ok');
+}
+
+/* 从正文目录认分册（只有 AZW3/MOBI 认得出） */
 
 /* 把清单按 & 拼进标题 / 副标题 */
 function applySet(g, opts) {
@@ -1622,8 +1916,11 @@ async function detectSet(g) {
     $('dSetOn').checked = true;
     $('dSetBody').hidden = false;
     $('dSetList').value = g.setList;
+    setSyncBooks(g);
     applySet(g);
+    refreshSetIntroIfAuto(g);
     updateSetNote();
+    updateSetIntroNote(g);
     renderGroups();
     scheduleSave(300);
     const merged = setItemsOf(g).length;
@@ -1722,6 +2019,12 @@ function rebuildGroups(opts) {
     g.title = prev && prev.edited ? prev.title : autoTitle(g);
     g.subtitle = prev && prev.edited ? prev.subtitle : autoSubtitle(g);
     g.intro = prev && prev.edited ? prev.intro : '';
+    /* 合集标记和分册简介跟着走：重新分组后同一批文件还是那本套装 */
+    if (prev) {
+      ['setOn', 'setList', 'setMerge', 'setBooks', 'setOpts', 'setIntroIn', 'setIntroAuto'].forEach((k) => {
+        if (prev[k] !== undefined) g[k] = prev[k];
+      });
+    }
     // 未手动编辑过的分组，沿用旧种子（文件集合完全一致）
     if (!g.edited && prev && prev.torrent) {
       g.torrent = prev.torrent;
@@ -3476,7 +3779,14 @@ function openDrawer(gid) {
   $('dSetMerge').checked = g.setMerge !== false;
   $('dSetList').value = g.setList || '';
   $('dSetBody').hidden = !g.setOn;
+  if (g.setOn) setSyncBooks(g);
   renderDrawerFiles(g);
+  renderMoveTargets(g);
+  updateCoverUI();
+  updateDrawerShot(g);
+  updateDrawerPreview();
+  updateSetNote();
+  updateSetIntroNote(g);
   renderMoveTargets(g);
   updateCoverUI();
   updateDrawerShot(g);
@@ -4076,6 +4386,8 @@ function bind() {
   $('drawerMask').addEventListener('click', closeDrawer);
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      /* 合集排版弹窗是抽屉里开的，先关它，别把抽屉一起关掉 */
+      if (!$('setMask').hidden) { closeSetModal(); return; }
       if (!$('drawer').hidden) closeDrawer();
       if (!$('settingsMask').hidden) closeSettings();
       if (!$('helpMask').hidden) $('helpMask').hidden = true;
@@ -4098,12 +4410,18 @@ function bind() {
     g.setOn = $('dSetOn').checked;
     $('dSetBody').hidden = !g.setOn;
     if (g.setOn) {
-      if (String(g.setList || '').trim()) applySet(g);
-      else detectSet(g);              // 一勾就先试着从正文目录认，省得手打
+      if (String(g.setList || '').trim()) {
+        setSyncBooks(g);
+        applySet(g);
+        refreshSetIntroIfAuto(g);
+      } else {
+        detectSet(g);              // 一勾就先试着从正文目录认，省得手打
+      }
     } else {
       updateSetNote();
       updateDrawerPreview();
     }
+    updateSetIntroNote(g);
     renderGroups();
     scheduleSave(400);
   });
@@ -4112,8 +4430,13 @@ function bind() {
     const g = groupById(S.activeGid);
     if (!g) return;
     g.setMerge = $('dSetMerge').checked;
-    if (g.setOn) applySet(g);
+    if (g.setOn) {
+      setSyncBooks(g);
+      applySet(g);
+      refreshSetIntroIfAuto(g);
+    }
     updateSetNote();
+    updateSetIntroNote(g);
     renderGroups();
     scheduleSave(400);
   });
@@ -4122,8 +4445,13 @@ function bind() {
     const g = groupById(S.activeGid);
     if (!g) return;
     g.setList = $('dSetList').value;
-    if (g.setOn) applySet(g);         // 清单改完就同步到标题/副标题
+    if (g.setOn) {
+      setSyncBooks(g);              // 分册增减：保留已抓的简介，删掉的册一起丢
+      applySet(g);                  // 清单改完就同步到标题/副标题
+      refreshSetIntroIfAuto(g);     // 简介是自动排的就跟着重排
+    }
     updateSetNote();
+    updateSetIntroNote(g);
     renderGroups();
     scheduleSave(400);
   });
@@ -4141,6 +4469,139 @@ function bind() {
     applySet(g);
     scheduleSave(300);
     toast(`已把 ${items.length} 册用 & 拼进标题和副标题`, 'ok');
+  });
+
+  /* ---- 合集：分册简介排版弹窗 ---- */
+  $('btnSetIntro').addEventListener('click', openSetModal);
+  $('btnSmClose').addEventListener('click', closeSetModal);
+  $('btnSmCancel').addEventListener('click', closeSetModal);
+  $('setMask').addEventListener('click', (e) => { if (e.target.id === 'setMask') closeSetModal(); });
+  $('btnSmWrite').addEventListener('click', writeSetIntro);
+  $('btnSmRebuild').addEventListener('click', () => {
+    SM.dirty = false;
+    rebuildSmLayout(true);
+    toast('已按选项重排', 'ok');
+  });
+
+  ['smWithList', 'smWithTitle', 'smWithMeta'].forEach((id) => {
+    $(id).addEventListener('change', () => {
+      const g = groupById(SM.gid);
+      if (!g) return;
+      g.setOpts = {
+        list: $('smWithList').checked,
+        title: $('smWithTitle').checked,
+        meta: $('smWithMeta').checked
+      };
+      SM.dirty = false;             // 改选项就是明说要重排，手改内容让位
+      rebuildSmLayout(true);
+      if (g.setIntroIn && String(g.intro || '') === String(g.setIntroAuto || '')) refreshSetIntroIfAuto(g);
+      scheduleSave(400);
+    });
+  });
+
+  $('btnSmAll').addEventListener('click', () => {
+    const g = groupById(SM.gid);
+    if (!g) return;
+    (g.setBooks || []).forEach(b => { b.on = true; });
+    renderSmList(g);
+    rebuildSmLayout(true);
+    scheduleSave(400);
+  });
+
+  $('btnSmNone').addEventListener('click', () => {
+    const g = groupById(SM.gid);
+    if (!g) return;
+    (g.setBooks || []).forEach(b => { b.on = false; });
+    renderSmList(g);
+    rebuildSmLayout(true);
+    scheduleSave(400);
+  });
+
+  $('btnSmClear').addEventListener('click', () => {
+    const g = groupById(SM.gid);
+    if (!g) return;
+    const got = (g.setBooks || []).filter(b => String(b.i || '').trim()).length;
+    if (!got) return;
+    if (!confirm(`清空这 ${got} 册的简介正文？（可以从豆瓣重抓，或重新粘贴）`)) return;
+    (g.setBooks || []).forEach((b) => { b.i = ''; b.src = ''; b.m = null; });
+    renderSmList(g);
+    rebuildSmLayout(true);
+    scheduleSave(400);
+  });
+
+  $('btnSmGrab').addEventListener('click', () => {
+    const g = groupById(SM.gid);
+    if (g) grabAllSetIntros(g);
+  });
+
+  /* 分册列表：勾选 / 改正文 / 单册抓取 */
+  $('smList').addEventListener('change', (e) => {
+    const cb = e.target.closest('input[data-act="on"]');
+    if (!cb) return;
+    const g = groupById(SM.gid);
+    if (!g) return;
+    const row = cb.closest('.sm-row');
+    const b = (g.setBooks || [])[Number(row && row.dataset.i)];
+    if (!b) return;
+    b.on = cb.checked;
+    row.classList.toggle('is-off', !b.on);
+    rebuildSmLayout(false);
+    scheduleSave(400);
+  });
+
+  $('smList').addEventListener('input', (e) => {
+    const ta = e.target.closest('textarea[data-act="intro"]');
+    if (!ta) return;
+    const g = groupById(SM.gid);
+    if (!g) return;
+    const row = ta.closest('.sm-row');
+    const b = (g.setBooks || [])[Number(row && row.dataset.i)];
+    if (!b) return;
+    b.i = ta.value;
+    if (b.src !== 'douban') b.src = b.i.trim() ? 'manual' : '';
+    /* 徽标跟着字数走，但不重排整块 HTML（会丢光标） */
+    const badge = row.querySelector('.sm-badge');
+    if (badge) {
+      const len = b.i.trim().length;
+      badge.className = 'sm-badge' + (len ? ' is-ok' : '');
+      badge.textContent = len ? `${b.src === 'douban' ? '豆瓣' : '已填'} · ${fmtInt(len)} 字` : '还没有简介';
+    }
+    clearTimeout(SM.timer);
+    SM.timer = setTimeout(() => {
+      rebuildSmLayout(false);
+      updateSetIntroNote(g);
+      scheduleSave(700);
+    }, 450);
+  });
+
+  $('smList').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-act="grab"]');
+    if (!btn) return;
+    const g = groupById(SM.gid);
+    if (!g) return;
+    const row = btn.closest('.sm-row');
+    const b = (g.setBooks || [])[Number(row && row.dataset.i)];
+    if (!b) return;
+    const label = btn.textContent;
+    btn.disabled = true; btn.textContent = '抓…';
+    smStatus(`正在抓「${b.t}」…`);
+    try {
+      const ok = await grabSetIntro(g, b);
+      if (!ok) smStatus(`「${b.t}」豆瓣没搜到，手动粘贴一下吧`, 'err');
+      else smStatus(`「${b.t}」已抓到 ${fmtInt(String(b.i).length)} 字`);
+      renderSmList(g);
+      rebuildSmLayout(false);
+      updateSetIntroNote(g);
+      scheduleSave(400);
+    } catch (err) {
+      smStatus('抓取失败：' + ((err && err.message) || '未知错误'), 'err');
+      btn.disabled = false; btn.textContent = label || '抓';
+    }
+  });
+
+  $('smLayout').addEventListener('input', () => {
+    SM.dirty = true;
+    updateSmCounts(groupById(SM.gid));
   });
   /* 改了书名 / 作者 / 分组名，查重用的关键词也跟着变 */
   ['dTitle', 'dAuthor', 'dName'].forEach((id) => {
@@ -4804,7 +5265,9 @@ function applyBookMeta(g, meta) {
   }
 
   const intro = metaToIntro(meta, { includeTitle, includeAuthor });
-  if (intro) g.intro = intro;
+  /* 合集简介是从各册排出来的，豆瓣整套的简介不能把它冲掉 */
+  const setIntroOn = g.setIntroIn && (g.setBooks || []).some(b => String(b.i || '').trim());
+  if (intro && !setIntroOn) g.intro = intro;
   g.subtitle = autoSubtitle(g);
   /* 合集：豆瓣抓回来的是「整套」的标题，这里再用各册书名把它盖回去 */
   if (setItemsOn(g).length) applySet(g, { silent: true });
