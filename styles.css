@@ -1311,7 +1311,7 @@ body.reader-open { overflow: hidden; }
   background: var(--surface); color: var(--ink);
 }
 #smLayout {
-  width: 100%; height: calc(50vh + 42px); resize: vertical;
+  width: 100%; height: calc(50vh - 46px); resize: vertical;
   font: 12.5px/1.75 ui-monospace, "Cascadia Code", Consolas, monospace;
   border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
   background: var(--surface); color: var(--ink);
@@ -1348,3 +1348,23 @@ body.reader-open { overflow: hidden; }
   font: 12px/1.6 inherit; border: 1px solid var(--line); border-radius: 8px;
   padding: 5px 9px; background: var(--surface); color: var(--ink);
 }
+/* ---- 合集：豆瓣候选条目 + 划词搜索 ---- */
+.sm-cands {
+  flex: 1 1 100%; display: flex; flex-direction: column; gap: 5px;
+  max-height: 236px; overflow-y: auto; margin-top: 2px; padding-top: 6px;
+  border-top: 1px dashed var(--line);
+}
+.sm-cands[hidden] { display: none; }
+.sm-cands-head, .sm-cands-note { font-size: 11.5px; line-height: 1.6; color: var(--muted-2); }
+.sm-cand.pg-item { padding: 5px 7px; gap: 7px; flex: 0 0 auto; }
+.sm-cand.pg-item img, .sm-cand.pg-item .pg-item-noimg { width: 30px; height: 42px; }
+.sm-cand.pg-item .pg-item-title { font-size: 12px; }
+.sm-pickbtn {
+  position: fixed; z-index: 9999;
+  font: 12px/1.2 inherit; padding: 6px 10px; border-radius: 7px;
+  border: 1px solid var(--accent-line); background: var(--accent); color: #fff;
+  box-shadow: 0 4px 12px var(--accent-glow); cursor: pointer; white-space: nowrap;
+}
+.sm-pickbtn:hover { background: var(--accent-ink); border-color: var(--accent-ink); }
+.sm-pickbtn[hidden] { display: none; }
+html[data-theme="dark"] .sm-pickbtn { color: #0d1220; }

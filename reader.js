@@ -1299,7 +1299,9 @@ async function shotAllPdfGroups() {
  * 让用户自己在抽屉里一行一行填。
  */
 const RD_TOC_MARK = /(^|[\s　])(目\s*录|contents|table of contents)$/i;
-const RD_TOC_STOP = /^(cover|contents|目\s*录|图书在版编目|版\s*权|书名页|目录页|copyright|title page)$/i;
+const RD_TOC_STOP = /^(cover|contents|目\s*录|图书在版编目.*|版\s*权(信息|页)?|版权信息|版权页|copyright.*|title page|书名页|目录页|出版信息|内容简介|作者简介|译者简介)$/i;
+/* 版权页那种「书名：xxx」「作者：xxx」「ISBN：xxx」的键值行不是目录项 */
+const RD_TOC_KEYVAL = /^(书\s*名|作\s*者|译\s*者|出版社|出版日期|出版时间|出版年|isbn|定\s*价|字\s*数|开\s*本|印\s*张|装\s*帧|丛书名|丛\s*书|出品方|出品|原作名|页\s*数|版\s*次|印\s*次|上架建议|分类)\s*[:：]/i;
 const RD_CHAPTER = /^第[〇零一二三四五六七八九十百千0-9]{1,5}[章节回卷篇部]/;
 /* 没写章节名的页，Kindle 目录里就印成「无标题」，当分册名收进去纯属噪声 */
 const RD_TOC_NO_NAME = /^(无标题|無標題|未命名|无名|无题|untitled|untitled document|document|正文|全文|text)$/i;
@@ -1330,7 +1332,7 @@ function rdGuessVolumes(text, opt) {
     const s = lines[i];
     if (RD_TOC_NO_NAME.test(s)) continue;                                // 「无标题」这类占位名直接跳过
     if (/^\d{1,4}$/.test(s)) { if (out.length) break; continue; }        // 页码 / 章节编号
-    if (RD_TOC_STOP.test(s)) { if (out.length) break; continue; }
+    if (RD_TOC_STOP.test(s) || RD_TOC_KEYVAL.test(s)) { if (out.length) break; continue; }
     if (RD_CHAPTER.test(s)) { if (out.length) break; continue; }
     if (s.length > 34) { if (out.length) break; continue; }              // 长句＝正文了
     if (/^[\d\s.·、（）()]+$/.test(s)) { continue; }

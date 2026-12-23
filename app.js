@@ -1537,10 +1537,13 @@ function mergeVolumes(items) {
 
 /* 目录里没写章节名的页（Kindle 印成「无标题」）当成空行，不占分册位、不进简介 */
 const SET_NO_NAME = /^(无标题|無標題|未命名|无名|无题|untitled|untitled document|document|正文|全文|text)$/i;
+/* 版权页混进分册清单的「版权信息」「书名：xxx」「作者：xxx」这类行：不是书，直接过滤 */
+const SET_JUNK = /^(版权信息|版权页|版\s*权|copyright.*|图书在版编目.*|出版信息|内容简介|作者简介|译者简介)$/i;
+const SET_KEYVAL = /^(书\s*名|作\s*者|译\s*者|出版社|出版日期|出版时间|出版年|isbn|定\s*价|字\s*数|开\s*本|印\s*张|装\s*帧|丛书名|丛\s*书|出品方|出品|原作名|页\s*数|版\s*次|印\s*次|上架建议|分类)\s*[:：]/i;
 
 function setItemIsBlank(title) {
   const t = String(title || '').trim();
-  return !t || SET_NO_NAME.test(t);
+  return !t || SET_NO_NAME.test(t) || SET_JUNK.test(t) || SET_KEYVAL.test(t) || /^isbn[\s:：]*\d/i.test(t);
 }
 
 function setItemsOf(g) {
@@ -1564,8 +1567,16 @@ function setIntroBlock(g) {
   if (g.setIntroIn && books.some(b => String(b.i || '').trim())) return '';
   const items = setItemsOn(g);
   if (!items.length) return '';
-  const lines = items.map((it, i) => `${i + 1}. ${it.title}`);
-  return `[b]本合集共 ${items.length} 册[/b]\n${lines.join('\n')}`;
+  const L = [];
+  /* 合集简介开头先排主标题（册名 & 连接）和副标题，再列册数清单 */
+  const headT = String(g.title || '').trim() || items.map(i => i.title).join(' & ');
+  const headS = String(g.subtitle || '').trim();
+  if (headT) L.push(`[b]${headT}[/b]`);
+  if (headS) L.push(headS);
+  if (headT || headS) L.push('');
+  L.push(`[b]本合集共 ${items.length} 册[/b]`);
+  items.forEach((it, i) => L.push(`${i + 1}. ${it.title}`));
+  return L.join('\n');
 }
 
 /* ---------------- 合集：分册简介排版 ----------------
@@ -1586,6 +1597,7 @@ function setIntroOpts(g) {
   /* v2 之前「条目信息」默认是关的，老存档里的 false 不是用户选的，统一按新默认（开）算 */
   const v2 = o.v === 2;
   return {
+    head: o.head !== false,                 // 开头先排合集主标题 + 副标题（册名 & 连接）
     list: o.list !== false,
     title: o.title !== false,
     cover: v2 ? o.cover !== false : true,   // 每册海报：默认带，简介里有图才好认
@@ -1657,6 +1669,14 @@ function setIntroText(g, opts) {
   all.forEach((b, i) => { if (b.on && String(b.i || '').trim()) withI.push({ b, n: i + 1 }); });
   if (!withI.length) return '';
   const L = [];
+  /* 开头：合集主标题（册名 & 连接）+ 副标题 */
+  if (o.head) {
+    const headT = String(g.title || '').trim() || all.map(b => b.t).join(' & ');
+    const headS = String(g.subtitle || '').trim() || autoSubtitle(g);
+    if (headT) L.push(`[b]${headT}[/b]`);
+    if (headS) L.push(headS);
+    if (headT || headS) L.push('');
+  }
   if (o.list) {
     L.push(`[b]本合集共 ${all.length} 册[/b]`);
     all.forEach((b, i) => L.push(`${i + 1}. ${b.t}${b.s ? '：' + b.s : ''}`));
@@ -1758,18 +1778,23 @@ function smMetaLine(b) {
     + (bits.length ? ' · ' + esc(bits.join(' · ')) : '')
     + (fit ? '' : '<span class="sm-warn">词条可能不对</span>')
     + `<a href="#" data-act="switch">换词条</a>`
-    + '</div>'
-    + '<div class="sm-switch" hidden>'
-    + '<input type="text" data-act="switch-q" spellcheck="false" placeholder="豆瓣链接 / 豆瓣 ID / 换个别名搜，如「魍魉之匣 京极夏彦」">'
-    + '<button class="btn small primary" data-act="switch-go">抓这条</button>'
+    + '</div>';
+}
+
+/* 每册都留一个搜索 / 候选面板（还没抓到豆瓣条目的册也要能搜） */
+function smSwitchHTML() {
+  return '<div class="sm-switch" hidden>'
+    + '<input type="text" data-act="switch-q" spellcheck="false" placeholder="书名关键词 / 豆瓣链接 / 豆瓣 ID，如「魍魉之匣 京极夏彦」；也可以在上面正文里划一段字再点「搜豆瓣」">'
+    + '<button class="btn small primary" data-act="switch-go">搜索</button>'
     + '<button class="btn small ghost" data-act="switch-cancel">取消</button>'
+    + '<div class="sm-cands" hidden></div>'
     + '</div>';
 }
 
 /* 每册一张小海报：有图就显示；图裂了 / 没图都留占位文字，行高不跳 */
 function smShotHTML(b) {
   const cv = setCoverOf(b);
-  if (!cv) return '<div class="sm-shot is-none" title="还没有封面：点「抓」拿到豆瓣条目后就有"><span>无<br>封面</span></div>';
+  if (!cv) return '<div class="sm-shot is-none" title="还没有封面：点「抓取」拿到豆瓣条目后就有"><span>无<br>封面</span></div>';
   const tip = b.cv ? '已转存图床，简介里用的是这个地址' : '豆瓣原图（有防盗链，建议点「转存图床」）';
   return `<div class="sm-shot${b.cv ? ' is-hosted' : ''}" title="${tip}">`
     + '<span class="sm-shot-ph">图<br>裂了</span>'
@@ -1778,9 +1803,198 @@ function smShotHTML(b) {
     + '</div>';
 }
 
+/* ---- 合集：搜索候选 / 划词搜索 ---- */
+
+/* 候选条目列表：封面 + 书名 + 作者/出版社/年份。样式复用抽屉的 .pg-item */
+function smCandHTML(list) {
+  return list.slice(0, 20).map(c => `
+    <button class="pg-item sm-cand" data-act="cand" data-id="${esc(c.id)}" title="选《${esc(c.title || '未命名')}》">
+      ${c.cover ? `<img src="${esc(coverSrc(c.cover))}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : '<span class="pg-item-noimg"></span>'}
+      <span class="pg-item-body">
+        <span class="pg-item-title">${esc(c.title || '未命名')}</span>
+        <span class="pg-item-sub">${esc([c.author, c.publisher, c.year].filter(Boolean).join(' · ') || '—')}</span>
+      </span>
+    </button>`).join('');
+}
+
+/* 把候选 / 提示写进某册的 .sm-cands 区并展开 */
+function smShowCands(row, html) {
+  const box = row && row.querySelector('.sm-cands');
+  if (!box) return;
+  box.hidden = false;
+  box.innerHTML = html || '';
+  const sw = row.querySelector('.sm-switch');
+  if (sw) sw.hidden = false;
+}
+
+/* 抓一册（q 可以是书名、豆瓣链接 / ID）：覆盖手写正文前先确认，抓完刷新整行与排版 */
+async function smGrabOne(g, b, q, btn) {
+  if (!g || !b) return false;
+  if (String(b.i || '').trim() && b.src !== 'douban') {
+    if (!confirm(`「${b.t}」现在这段正文是你自己写的，重抓会用豆瓣简介替换掉。继续吗？`)) return false;
+  }
+  const label = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '抓取中…'; }
+  smStatus(q ? `按「${q}」抓取这一册…` : `正在抓取「${b.t}」…`);
+  try {
+    const ok = await grabSetIntro(g, b, q || undefined);
+    if (!ok) smStatus(q ? `「${q}」没找到豆瓣条目` : `「${b.t}」豆瓣没搜到，手动粘贴一下，或点「换词条」搜索`, 'err');
+    else if (!String(b.i || '').trim()) smStatus(`「${b.t}」抓到条目（${(b.m && b.m.title) || ''}），但没有内容简介`, 'warn');
+    else smStatus(`「${b.t}」已抓：${fmtInt(String(b.i).length)} 字 · 条目「${(b.m && b.m.title) || ''}」${metaTitleFits(b.t, b.m && b.m.title) ? '' : '（看着不太像这本书，点「换词条」重搜）'}`);
+    SM.dirty = false;          // 重抓就是明说要重排
+    renderSmList(g);
+    rebuildSmLayout(true);
+    updateSetIntroNote(g);
+    scheduleSave(400);
+    return ok;
+  } catch (err) {
+    smStatus('抓取失败：' + ((err && err.message) || '未知错误'), 'err');
+    return false;
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = label || '抓取'; }
+  }
+}
+
+/* 在一册行内按关键词搜索豆瓣，把候选列出来让用户挑（不再默认取第一条）。
+   填的是豆瓣链接 / ID 就直接抓；关键词搜不到时去掉卷次再搜一次 */
+async function smSearchRow(g, b, row) {
+  if (!g || !b || !row) return;
+  const inp = row.querySelector('input[data-act="switch-q"]');
+  const q = String((inp && inp.value) || '').trim() || b.t;
+  if (!proxyReady()) {
+    smShowCands(row, '<div class="sm-cands-note">抓取服务没启动：用「启动-…bat」打开才有本地抓取，也可以手动粘贴简介</div>');
+    return;
+  }
+  if (doubanIdOf(q)) {
+    const box = row.querySelector('.sm-switch');
+    if (box) box.hidden = true;
+    const go = row.querySelector('button[data-act="switch-go"]');
+    await smGrabOne(g, b, q, go);
+    return;
+  }
+  const go = row.querySelector('button[data-act="switch-go"]');
+  if (go) { go.disabled = true; go.textContent = '搜索中…'; }
+  smShowCands(row, `<div class="sm-cands-note">正在豆瓣搜索「${esc(q)}」…</div>`);
+  try {
+    let list = await doubanSearch(q);
+    let used = q;
+    if (!list.length) {
+      const alt = cleanVolumeName(q);
+      if (alt && alt !== q) { used = alt; list = await doubanSearch(alt); }
+    }
+    if (!list.length) {
+      smShowCands(row, `<div class="sm-cands-note">没搜到「${esc(used)}」的豆瓣条目：换个短一点的词再搜，或贴豆瓣链接 / ID</div>`);
+      return;
+    }
+    smShowCands(row, `<div class="sm-cands-head">「${esc(used)}」找到 ${list.length} 条，点一本用它填这一册：</div>` + smCandHTML(list));
+  } catch (e) {
+    smShowCands(row, `<div class="sm-cands-note">搜索失败：${esc((e && e.message) || String(e))}</div>`);
+  } finally {
+    if (go) { go.disabled = false; go.textContent = '搜索'; }
+  }
+}
+
+/* 划词搜索：在弹窗里选中的文字旁边浮一个「搜豆瓣」按钮 */
+const SM_PICK = { text: '', row: -1 };
+let smPickBtn = null;
+
+function smPickClean(s) {
+  let t = String(s || '').replace(/\s+/g, ' ').trim();
+  t = t.replace(/^[《〈「『【\["'（(]+/, '').replace(/[》〉」』】\]"'）)]+$/, '').trim();
+  t = t.replace(/^(书名|作者|译者|出版社|出版日期|出版时间|出版年|ISBN|定价)\s*[:：]\s*/i, '').trim();
+  return t;
+}
+
+function smPickHide() {
+  SM_PICK.text = '';
+  SM_PICK.row = -1;
+  if (smPickBtn) smPickBtn.hidden = true;
+}
+
+function smPickInit() {
+  if (smPickBtn) return smPickBtn;
+  smPickBtn = document.createElement('button');
+  smPickBtn.id = 'smPickBtn';
+  smPickBtn.type = 'button';
+  smPickBtn.className = 'sm-pickbtn';
+  smPickBtn.textContent = '搜豆瓣';
+  smPickBtn.hidden = true;
+  smPickBtn.addEventListener('mousedown', (e) => e.preventDefault());   // 别让点击把选区清掉
+  smPickBtn.addEventListener('click', smPickGo);
+  $('setMask').appendChild(smPickBtn);
+  return smPickBtn;
+}
+
+/* 排版区里划中的字属于哪一册：往上找最近的 [b]n. 标题行 */
+function smRowAtLayoutPos(pos) {
+  const ta = $('smLayout');
+  if (!ta) return null;
+  const before = String(ta.value || '').slice(0, Math.max(0, pos));
+  const ms = before.match(/^\[b\](\d+)\.\s/gm);
+  if (!ms || !ms.length) return null;
+  const n = parseInt(ms[ms.length - 1].replace(/[^\d]/g, ''), 10);
+  const rows = $('smList') ? $('smList').querySelectorAll('.sm-row') : [];
+  return rows[n - 1] || null;
+}
+
+function smPickFromMouse(e) {
+  if (!SM.gid || !$('setMask') || $('setMask').hidden) return;
+  if (e && e.target && e.target.closest && e.target.closest('#smPickBtn')) return;
+  const btn = smPickInit();
+  let text = '';
+  let row = null;
+  const ae = document.activeElement;
+  const isTaSel = (el) => el && el.tagName === 'TEXTAREA' && typeof el.selectionStart === 'number' && el.selectionEnd > el.selectionStart;
+  let ta = null;
+  if (isTaSel(ae) && (ae.closest('.sm-row') || ae.id === 'smLayout')) ta = ae;
+  else if (e && isTaSel(e.target) && (e.target.closest('.sm-row') || e.target.id === 'smLayout')) ta = e.target;
+  if (ta) {
+    text = ta.value.slice(ta.selectionStart, ta.selectionEnd);
+    row = ta.id === 'smLayout' ? smRowAtLayoutPos(ta.selectionStart) : ta.closest('.sm-row');
+  } else {
+    const sel = window.getSelection ? window.getSelection() : null;
+    if (sel && sel.rangeCount && !sel.isCollapsed) {
+      text = sel.toString();
+      let node = sel.anchorNode;
+      if (node) {
+        const el = node.nodeType === 1 ? node : node.parentElement;
+        if (el && el.closest) row = el.closest('.sm-row');
+      }
+    }
+  }
+  text = smPickClean(text);
+  if (!text || text.length > 80 || !row) { smPickHide(); return; }
+  SM_PICK.text = text;
+  SM_PICK.row = Number(row.dataset.i);
+  const x = e && typeof e.clientX === 'number' ? e.clientX : 140;
+  const y = e && typeof e.clientY === 'number' ? e.clientY : 140;
+  const vw = window.innerWidth || 1200, vh = window.innerHeight || 800;
+  btn.style.left = Math.max(8, Math.min(vw - 92, x + 8)) + 'px';
+  btn.style.top = Math.max(8, Math.min(vh - 46, y + 14)) + 'px';
+  btn.hidden = false;
+  btn.title = `搜豆瓣：${text}`;
+}
+
+function smPickGo() {
+  const g = groupById(SM.gid);
+  const text = SM_PICK.text;
+  const idx = SM_PICK.row;
+  smPickHide();
+  const rows = $('smList') ? $('smList').querySelectorAll('.sm-row') : [];
+  const row = rows[idx];
+  if (!g || !row) return;
+  const b = (g.setBooks || [])[Number(row.dataset.i)];
+  if (!b) return;
+  const box = row.querySelector('.sm-switch');
+  const inp = row.querySelector('input[data-act="switch-q"]');
+  if (box) box.hidden = false;
+  if (inp) inp.value = text;
+  try { row.scrollIntoView({ block: 'nearest' }); } catch (err) { /* 忽略 */ }
+  smSearchRow(g, b, row);
+}
+
 function renderSmList(g) {
-  const books = (g && g.setBooks) || [];
-  if ($('smCount')) $('smCount').textContent = `（${books.length} 册）`;
+  const books = (g && g.setBooks) || [];  if ($('smCount')) $('smCount').textContent = `（${books.length} 册）`;
   if (!books.length) {
     $('smList').innerHTML = '<div class="sm-empty">分册清单是空的。先关掉这里，在抽屉里点「从正文目录识别」，或一行一本手动填。</div>';
     updateSmCounts(g);
@@ -1793,12 +2007,13 @@ function renderSmList(g) {
       <div class="sm-main">
         <div class="sm-name"><span>${i + 1}. ${esc(b.t)}</span>${smBadgeOf(b)}</div>
         ${smMetaLine(b)}
-        <textarea data-act="intro" rows="4" spellcheck="false" placeholder="这一册的简介正文：可以点右边的「抓」，也可以直接粘贴 / 手打">${esc(b.i || '')}</textarea>
+        ${smSwitchHTML()}
+        <textarea data-act="intro" rows="4" spellcheck="false" placeholder="这一册的简介正文：可以点右边的「抓取」，也可以直接粘贴 / 手打">${esc(b.i || '')}</textarea>
       </div>
       <div class="sm-acts">
-        <button class="btn small" data-act="grab" title="按书名去豆瓣抓这一册的简介、条目信息和封面">抓</button>
+        <button class="btn small" data-act="grab" title="按书名去豆瓣搜索，列出候选条目后挑一本抓简介、条目信息和封面">抓取</button>
         <button class="btn small ghost" data-act="host"${b.cv || !setCoverOf(b) ? ' disabled' : ''}
-          title="${b.cv ? '海报已转存' : (setCoverOf(b) ? '把豆瓣原图传到自己的图床，简介里就不会裂图' : '先点「抓」拿到封面')}">${b.cv ? '已转存' : '转存图床'}</button>
+          title="${b.cv ? '海报已转存' : (setCoverOf(b) ? '把豆瓣原图传到自己的图床，简介里就不会裂图' : '先点「抓取」拿到封面')}">${b.cv ? '已转存' : '转存图床'}</button>
       </div>
     </div>`).join('');
   updateSmCounts(g);
@@ -1823,6 +2038,7 @@ function openSetModal() {
   SM.gid = g.id;
   SM.dirty = false;
   const o = setIntroOpts(g);
+  $('smWithHead').checked = o.head;
   $('smWithList').checked = o.list;
   $('smWithTitle').checked = o.title;
   $('smWithCover').checked = o.cover;
@@ -1840,6 +2056,7 @@ function openSetModal() {
 function closeSetModal() {
   if (SM.busy) { toast('正在抓简介，等这一轮抓完再关', 'warn'); return; }
   $('setMask').hidden = true;
+  smPickHide();
   SM.gid = '';
   SM.dirty = false;
 }
@@ -4811,12 +5028,13 @@ function bind() {
     toast('已按选项重排', 'ok');
   });
 
-  ['smWithList', 'smWithTitle', 'smWithCover', 'smWithMeta', 'smWithLink'].forEach((id) => {
+  ['smWithHead', 'smWithList', 'smWithTitle', 'smWithCover', 'smWithMeta', 'smWithLink'].forEach((id) => {
     $(id).addEventListener('change', () => {
       const g = groupById(SM.gid);
       if (!g) return;
       g.setOpts = {
         v: 2,
+        head: $('smWithHead').checked,
         list: $('smWithList').checked,
         title: $('smWithTitle').checked,
         cover: $('smWithCover').checked,
@@ -4914,7 +5132,7 @@ function bind() {
     const g0 = groupById(SM.gid);
     if (!g0) return;
 
-    /* 「换词条」：展开一行输入，填豆瓣链接 / ID / 别名重抓这一册 */
+    /* 「换词条」：展开一行输入，填豆瓣链接 / ID / 别名搜 */
     const sw = e.target.closest('a[data-act="switch"]');
     if (sw) {
       e.preventDefault();
@@ -4935,8 +5153,22 @@ function bind() {
       return;
     }
 
+    /* 候选条目：点了就抓这一条（豆瓣链接直达，不再走搜索） */
+    const cand = e.target.closest('button[data-act="cand"]');
+    if (cand) {
+      const row0 = cand.closest('.sm-row');
+      const b0 = (g0.setBooks || [])[Number(row0 && row0.dataset.i)];
+      const id = cand.dataset.id;
+      if (!b0 || !id) return;
+      const box0 = row0.querySelector('.sm-switch');
+      if (box0) box0.hidden = true;
+      await smGrabOne(g0, b0, `${DOUBAN_API}/subject/${id}/`, cand);
+      return;
+    }
+
     const btn = e.target.closest('button[data-act="grab"], button[data-act="switch-go"], button[data-act="host"]');
     if (!btn) return;
+    const isGrab = btn.dataset.act === 'grab';
     const isSwitch = btn.dataset.act === 'switch-go';
     const row = btn.closest('.sm-row');
     const b = (g0.setBooks || [])[Number(row && row.dataset.i)];
@@ -4949,33 +5181,20 @@ function bind() {
       await hostSetCovers(g0, b);
       return;
     }
-    let q = '';
-    if (isSwitch) {
-      const inp = row.querySelector('input[data-act="switch-q"]');
-      q = String((inp && inp.value) || '').trim();
-      if (!q) { smStatus('先填豆瓣链接 / ID，或换个关键词', 'err'); if (inp) inp.focus(); return; }
+
+    /* 抓取 / 换词条搜索：先列候选，让用户挑一条，不再默认取第一条 */
+    const box = row.querySelector('.sm-switch');
+    const inp = row.querySelector('input[data-act="switch-q"]');
+    if (isGrab) {
+      if (box) box.hidden = false;
+      if (inp) inp.value = b.t;
+      try { row.scrollIntoView({ block: 'nearest' }); } catch (err) { /* 忽略 */ }
+    } else if (isSwitch && !String((inp && inp.value) || '').trim()) {
+      smStatus('先填豆瓣链接 / ID，或换个书名关键词', 'err');
+      if (inp) inp.focus();
+      return;
     }
-    /* 手写过 / 粘过来的正文，重抓会覆盖掉，先问一句 */
-    if (String(b.i || '').trim() && b.src !== 'douban') {
-      if (!confirm(`「${b.t}」现在这段正文是你自己写的，重抓会用豆瓣简介替换掉。继续吗？`)) return;
-    }
-    const label = btn.textContent;
-    btn.disabled = true; btn.textContent = isSwitch ? '抓…' : '抓…';
-    smStatus(isSwitch ? `按「${q}」抓这一册…` : `正在抓「${b.t}」…`);
-    try {
-      const ok = await grabSetIntro(g0, b, q || undefined);
-      if (!ok) smStatus(isSwitch ? `「${q}」没找到豆瓣条目` : `「${b.t}」豆瓣没搜到，手动粘贴一下，或点「换词条」指定条目`, 'err');
-      else if (!String(b.i || '').trim()) smStatus(`「${b.t}」抓到条目（${b.m && b.m.title || ''}），但没有内容简介`, 'warn');
-      else smStatus(`「${b.t}」已抓：${fmtInt(String(b.i).length)} 字 · 条目「${(b.m && b.m.title) || ''}」${metaTitleFits(b.t, b.m && b.m.title) ? '' : '（看着不太像这本书，点「换词条」改）'}`);
-      SM.dirty = false;          // 重抓就是明说要重排
-      renderSmList(g0);
-      rebuildSmLayout(true);
-      updateSetIntroNote(g0);
-      scheduleSave(400);
-    } catch (err) {
-      smStatus('抓取失败：' + ((err && err.message) || '未知错误'), 'err');
-      btn.disabled = false; btn.textContent = label || '抓';
-    }
+    await smSearchRow(g0, b, row);
   });
 
   $('smLayout').addEventListener('input', () => {
@@ -4983,7 +5202,17 @@ function bind() {
     updateSmCounts(groupById(SM.gid));
   });
 
-  /* 「换词条」输入框里回车 = 抓这条 */
+  /* 划词搜索：在某册正文 / 排版区里选中一段文字，旁边浮出「搜豆瓣」 */
+  $('setMask').addEventListener('mouseup', (e) => {
+    if (e.target && e.target.closest && e.target.closest('#smPickBtn')) return;
+    setTimeout(() => smPickFromMouse(e), 30);
+  });
+  $('setMask').addEventListener('keyup', (e) => {
+    if (e.key === 'Escape') { smPickHide(); return; }
+    if (e.shiftKey) setTimeout(() => smPickFromMouse({ clientX: 160, clientY: 160 }), 30);
+  });
+
+  /* 「换词条」输入框里回车 = 搜索 */
   $('smList').addEventListener('keydown', (e) => {
     const inp = e.target.closest('input[data-act="switch-q"]');
     if (!inp || e.key !== 'Enter') return;

@@ -606,9 +606,8 @@
           <button class="btn small danger-text" id="btnSmClear">清空正文</button>
         </div>
       </div>
-      <p class="sm-tip">左边每册一段简介正文（可以抓豆瓣，也可以直接粘贴/手打）；勾上的才会进右边的排版区。
-        每册的豆瓣封面、原作名 / 译者 / 出版社 / 出版年 / 页数 / 定价 / 装帧 / ISBN / 丛书 / 评分都会排进简介正文。
-        抓错书了可以点「换词条」贴个豆瓣链接指定。右边可以随便改，最后点「写入简介」替换本组的简介正文。</p>
+      <p class="sm-tip">左边每册一段简介正文（可抓豆瓣，也可粘贴/手打）；勾上的才进排版区，每册的封面和豆瓣条目（原作名/译者/出版社/出版年/页数/定价/装帧/ISBN/丛书/评分）都会排进去。
+        点「抓取」或「换词条」先列豆瓣候选再挑一本；在某册正文或右边排版区里划一段字，会浮出「搜豆瓣」。右边可随便改，最后点「写入简介」。</p>
 
       <div class="sm-cols">
         <div class="sm-col">
@@ -622,6 +621,7 @@
           </div>
           <textarea id="smLayout" spellcheck="false" placeholder="勾上左边的分册，这里会自动按顺序排好"></textarea>
           <div class="sm-opts">
+            <label title="简介最开头先排合集主标题（册名用 &amp; 连接）和合集副标题，再排册数清单与各册内容"><input type="checkbox" id="smWithHead" checked> 开头排主标题 + 副标题</label>
             <label><input type="checkbox" id="smWithList" checked> 开头列「本合集共 N 册」</label>
             <label><input type="checkbox" id="smWithTitle" checked> 每册前加 [b]书名[/b]</label>
             <label title="每册开头放一张豆瓣封面 [img]…[/img]，转存过图床的用图床地址"><input type="checkbox" id="smWithCover" checked> 带每册海报</label>
