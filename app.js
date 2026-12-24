@@ -1568,12 +1568,6 @@ function setIntroBlock(g) {
   const items = setItemsOn(g);
   if (!items.length) return '';
   const L = [];
-  /* 合集简介开头先排主标题（册名 & 连接）和副标题，再列册数清单 */
-  const headT = String(g.title || '').trim() || items.map(i => i.title).join(' & ');
-  const headS = String(g.subtitle || '').trim();
-  if (headT) L.push(`[b]${headT}[/b]`);
-  if (headS) L.push(headS);
-  if (headT || headS) L.push('');
   L.push(`[b]本合集共 ${items.length} 册[/b]`);
   items.forEach((it, i) => L.push(`${i + 1}. ${it.title}`));
   return L.join('\n');
@@ -1592,12 +1586,32 @@ function setIntroBlock(g) {
  *   g.setIntroAuto 上次自动排出的全文，用来判断 g.intro 有没有被手改过
  */
 
+/* 合集主标题 / 副标题的默认文本（也用于「按分册重填」）：
+   主标题 = 各册书名用 & 连接；副标题 = 各册副标题用 & 连接，没写副标题就自动补「作者 | 年 | 出版社 | 格式（共 N 册）」 */
+function setHeadDefaults(g) {
+  if (!g) return { title: '', subtitle: '' };
+  const items = setItemsOn(g);
+  const n = items.length || (Array.isArray(g.setBooks) ? g.setBooks.length : 0);
+  const title = items.length ? items.map(i => i.title).join(' & ') : (g.setBooks || []).map(b => b.t).join(' & ');
+  const subs = items.map(i => i.sub).filter(Boolean);
+  let subtitle;
+  if (subs.length) {
+    subtitle = subs.join(' & ');
+  } else {
+    let sub = autoSubtitle(g);
+    /* autoSubtitle 里多文件组会带「（3 个文件 / 12 MB）」，把册数并进同一个括号 */
+    subtitle = /（[^）]*）$/.test(sub)
+      ? sub.replace(/（([^）]*)）$/, `（$1，共 ${n} 册）`)
+      : `${sub}（共 ${n} 册）`;
+  }
+  return { title, subtitle };
+}
+
 function setIntroOpts(g) {
   const o = (g && g.setOpts) || {};
   /* v2 之前「条目信息」默认是关的，老存档里的 false 不是用户选的，统一按新默认（开）算 */
   const v2 = o.v === 2;
   return {
-    head: o.head !== false,                 // 开头先排合集主标题 + 副标题（册名 & 连接）
     list: o.list !== false,
     title: o.title !== false,
     cover: v2 ? o.cover !== false : true,   // 每册海报：默认带，简介里有图才好认
@@ -1669,14 +1683,7 @@ function setIntroText(g, opts) {
   all.forEach((b, i) => { if (b.on && String(b.i || '').trim()) withI.push({ b, n: i + 1 }); });
   if (!withI.length) return '';
   const L = [];
-  /* 开头：合集主标题（册名 & 连接）+ 副标题 */
-  if (o.head) {
-    const headT = String(g.title || '').trim() || all.map(b => b.t).join(' & ');
-    const headS = String(g.subtitle || '').trim() || autoSubtitle(g);
-    if (headT) L.push(`[b]${headT}[/b]`);
-    if (headS) L.push(headS);
-    if (headT || headS) L.push('');
-  }
+  /* 主标题、副标题是组上的独立字段，不写进简介正文 */
   if (o.list) {
     L.push(`[b]本合集共 ${all.length} 册[/b]`);
     all.forEach((b, i) => L.push(`${i + 1}. ${b.t}${b.s ? '：' + b.s : ''}`));
@@ -2038,7 +2045,8 @@ function openSetModal() {
   SM.gid = g.id;
   SM.dirty = false;
   const o = setIntroOpts(g);
-  $('smWithHead').checked = o.head;
+  $('smHeadTitle').value = String(g.title || '');
+  $('smHeadSub').value = String(g.subtitle || '');
   $('smWithList').checked = o.list;
   $('smWithTitle').checked = o.title;
   $('smWithCover').checked = o.cover;
@@ -2236,38 +2244,73 @@ async function hostSetCovers(g, only) {
   return ok;
 }
 
-/* 把排版区写进本组简介 */
+/* 把主副标题和排版区写进本组 */
 function writeSetIntro() {
   const g = groupById(SM.gid) || groupById(S.activeGid);
   if (!g) return;
   const txt = String($('smLayout').value || '').trim();
-  if (!txt) { smStatus('排版区是空的：先勾几册，或抓一下简介', 'err'); return; }
-  const prev = String(g.intro || '');
-  const mine = g.setIntroIn && prev === String(g.setIntroAuto || '');
-  if (prev && !mine) {
-    if (!confirm('本组现在的简介不是这里排出来的，写入会整段替换掉（封面、清晰度参考这些由模板负责，不受影响）。继续吗？')) return;
-  }
-  const got = (g.setBooks || []).filter(b => b.on && String(b.i || '').trim()).length;
-  g.intro = txt;
-  g.setIntroIn = true;
-  g.setIntroAuto = SM.dirty ? '' : txt;   // 手改过就不再自动重排，免得把改动冲掉
-  g.edited = true;
-  /* 本组还没有海报时，用第一册的豆瓣封面顶上：种子简介开头那张图不能空着 */
-  if (!String(g.cover || '').trim()) {
-    const first = (g.setBooks || []).find(b => b.on && String(b.i || '').trim()) || (g.setBooks || [])[0];
-    const cv = String((first && first.m && first.m.cover) || '').trim();
-    if (cv) {
-      g.cover = cv;
-      g.coverHosted = String((first && first.cv) || '').trim() || hostCache()[cv] || '';
-      if ($('dCover')) $('dCover').value = g.cover;
+  const newTitle = String(($('smHeadTitle') || {}).value || '').trim();
+  const newSub = String(($('smHeadSub') || {}).value || '').trim();
+  const oldTitle = String(g.title || '').trim();
+  const oldSub = String(g.subtitle || '').trim();
+  const titleChanged = newTitle !== oldTitle;
+  const subChanged = newSub !== oldSub;
+  if (!txt && !titleChanged && !subChanged) { smStatus('排版区是空的：先勾几册，或抓一下简介', 'err'); return; }
+  if (txt) {
+    const prev = String(g.intro || '');
+    const mine = g.setIntroIn && prev === String(g.setIntroAuto || '');
+    if (prev && !mine) {
+      if (!confirm('本组现在的简介不是这里排出来的，写入会整段替换掉（封面、清晰度参考这些由模板负责，不受影响）。继续吗？')) return;
     }
   }
-  if ($('dIntro')) $('dIntro').value = txt;
+  /* 主标题、副标题是组上的字段：改了才写，简介正文不受影响 */
+  if (titleChanged) {
+    g.title = newTitle;
+    g.deduped = null;   // 主标题换了，旧的查重结果不再作数
+    if ($('dTitle')) $('dTitle').value = newTitle;
+    if ($('drawerTitle')) $('drawerTitle').textContent = g.title || g.name;
+    if (g.torrent) g.torrent.filename = sanitizeName(g.title || g.name, 'ebook') + '.torrent';
+  }
+  if (subChanged) {
+    g.subtitle = newSub;
+    if ($('dSubtitle')) $('dSubtitle').value = newSub;
+  }
+  if (titleChanged || subChanged) {
+    g.edited = true;
+    updateDrawerTorrent(g);
+    updateDedupUI();
+    if (S.step === 3) renderTorrents();
+    if (S.step === 4) renderPublish();
+  }
+  let got = 0;
+  if (txt) {
+    got = (g.setBooks || []).filter(b => b.on && String(b.i || '').trim()).length;
+    g.intro = txt;
+    g.setIntroIn = true;
+    g.setIntroAuto = SM.dirty ? '' : txt;   // 手改过就不再自动重排，免得把改动冲掉
+    g.edited = true;
+    /* 本组还没有海报时，用第一册的豆瓣封面顶上：种子简介开头那张图不能空着 */
+    if (!String(g.cover || '').trim()) {
+      const first = (g.setBooks || []).find(b => b.on && String(b.i || '').trim()) || (g.setBooks || [])[0];
+      const cv = String((first && first.m && first.m.cover) || '').trim();
+      if (cv) {
+        g.cover = cv;
+        g.coverHosted = String((first && first.cv) || '').trim() || hostCache()[cv] || '';
+        if ($('dCover')) $('dCover').value = g.cover;
+      }
+    }
+    if ($('dIntro')) $('dIntro').value = txt;
+  }
   updateDrawerPreview();
   updateSetIntroNote(g);
+  renderGroups();
   scheduleSave(300);
   closeSetModal();
-  toast(`已把 ${got} 册的简介排进本组简介（约 ${fmtInt(txt.length)} 字）`, 'ok');
+  const parts = [];
+  if (txt) parts.push(`排进 ${got} 册的简介（约 ${fmtInt(txt.length)} 字）`);
+  if (titleChanged) parts.push('主标题已更新');
+  if (subChanged) parts.push('副标题已更新');
+  toast(parts.length ? `已写入：${parts.join('，')}` : '没有变化', 'ok');
 }
 
 /* 从正文目录认分册（只有 AZW3/MOBI 认得出） */
@@ -2276,18 +2319,9 @@ function writeSetIntro() {
 function applySet(g, opts) {
   const items = setItemsOn(g);
   if (!g || !items.length) return false;
-  g.title = items.map(i => i.title).join(' & ');
-  const subs = items.map(i => i.sub).filter(Boolean);
-  if (subs.length) {
-    g.subtitle = subs.join(' & ');
-  } else {
-    let sub = autoSubtitle(g);
-    /* autoSubtitle 里多文件组会带「（3 个文件 / 12 MB）」，把册数并进同一个括号 */
-    sub = /（[^）]*）$/.test(sub)
-      ? sub.replace(/（([^）]*)）$/, `（$1，共 ${items.length} 册）`)
-      : `${sub}（共 ${items.length} 册）`;
-    g.subtitle = sub;
-  }
+  const d = setHeadDefaults(g);
+  g.title = d.title;
+  g.subtitle = d.subtitle;
   g.edited = true;
   if (!opts || !opts.silent) {
     const t = $('dTitle'), s = $('dSubtitle');
@@ -5028,13 +5062,22 @@ function bind() {
     toast('已按选项重排', 'ok');
   });
 
-  ['smWithHead', 'smWithList', 'smWithTitle', 'smWithCover', 'smWithMeta', 'smWithLink'].forEach((id) => {
+  $('btnSmHeadFill').addEventListener('click', () => {
+    const g = groupById(SM.gid);
+    if (!g) return;
+    if (!setItemsOn(g).length) { smStatus('分册清单是空的：先填清单再重填主副标题', 'err'); return; }
+    const d = setHeadDefaults(g);
+    $('smHeadTitle').value = d.title;
+    $('smHeadSub').value = d.subtitle;
+    smStatus('主标题、副标题已按分册重填，点「写入主副标题和简介」生效');
+  });
+
+  ['smWithList', 'smWithTitle', 'smWithCover', 'smWithMeta', 'smWithLink'].forEach((id) => {
     $(id).addEventListener('change', () => {
       const g = groupById(SM.gid);
       if (!g) return;
       g.setOpts = {
         v: 2,
-        head: $('smWithHead').checked,
         list: $('smWithList').checked,
         title: $('smWithTitle').checked,
         cover: $('smWithCover').checked,

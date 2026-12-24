@@ -467,7 +467,7 @@
         </div>
         <span class="set-note" id="dSetIntroNote"></span>
       </div>
-      <span class="help">合集生效后：<b>标题</b>＝各册书名用 <b>&amp;</b> 连接，<b>副标题</b>＝各册副标题用 <b>&amp;</b> 连接（没写副标题就自动补「作者 | 年 | 出版社 | 格式（共 N 册）」）。点「分册简介排版…」可以给每一册按豆瓣词条抓简介，顺带带上 <b>原作名 / 译者 / 出版社 / 出版年 / 页数 / 定价 / 装帧 / ISBN / 丛书 / 豆瓣评分 / 豆瓣链接</b>，再按顺序排成一份完整的合集简介写进本组。清单和分册简介都进进度存档，导出/导入不会丢。</span>
+      <span class="help">合集生效后：<b>标题</b>＝各册书名用 <b>&amp;</b> 连接，<b>副标题</b>＝各册副标题用 <b>&amp;</b> 连接（没写副标题就自动补「作者 | 年 | 出版社 | 格式（共 N 册）」）。点「分册简介排版…」可以给每一册按豆瓣词条抓简介，顺带带上 <b>原作名 / 译者 / 出版社 / 出版年 / 页数 / 定价 / 装帧 / ISBN / 丛书 / 豆瓣评分 / 豆瓣链接</b>，再按顺序排成一份完整的合集简介；弹窗里合集主标题、副标题、简介正文三块都能改，写入时分别写进本组。清单和分册简介都进进度存档，导出/导入不会丢。</span>
     </div>
     <div class="field">
       <label>封面图（放在简介最上面）</label>
@@ -589,7 +589,7 @@
 <div class="modal-mask" id="setMask" hidden>
   <div class="modal sm-modal">
     <div class="modal-head">
-      <h3>合集简介排版</h3>
+      <h3>合集排版：主标题 / 副标题 / 简介</h3>
       <button class="icon-btn" id="btnSmClose" aria-label="关闭">×</button>
     </div>
     <div class="modal-body">
@@ -606,8 +606,8 @@
           <button class="btn small danger-text" id="btnSmClear">清空正文</button>
         </div>
       </div>
-      <p class="sm-tip">左边每册一段简介正文（可抓豆瓣，也可粘贴/手打）；勾上的才进排版区，每册的封面和豆瓣条目（原作名/译者/出版社/出版年/页数/定价/装帧/ISBN/丛书/评分）都会排进去。
-        点「抓取」或「换词条」先列豆瓣候选再挑一本；在某册正文或右边排版区里划一段字，会浮出「搜豆瓣」。右边可随便改，最后点「写入简介」。</p>
+      <p class="sm-tip">左边每册一段简介正文（可抓豆瓣，也可粘贴/手打）；勾上的才进右边排版。右边从上到下是<b>合集主标题、合集副标题、合集简介正文</b>，三块都能随手改：主副标题单独写进本组，不占简介正文。
+        简介正文按选项排入各册封面、豆瓣条目信息和正文。点「抓取」或「换词条」先列豆瓣候选再挑一本；在某册正文或右边排版区里划一段字，会浮出「搜豆瓣」。</p>
 
       <div class="sm-cols">
         <div class="sm-col">
@@ -616,12 +616,19 @@
         </div>
         <div class="sm-col">
           <div class="sm-col-head">
-            排版区
+            <span>合集主标题 / 副标题</span>
+            <button class="btn small ghost" id="btnSmHeadFill" title="主标题按分册书名用 &amp; 重填，副标题按各册副标题重填（没写副标题就按作者 | 年 | 出版社 | 格式（共 N 册））">按分册重填</button>
+          </div>
+          <div class="sm-head">
+            <label class="sm-head-field"><span>主标题</span><input type="text" id="smHeadTitle" spellcheck="false" placeholder="各册书名用 &amp; 连接，可随手改"></label>
+            <label class="sm-head-field"><span>副标题</span><input type="text" id="smHeadSub" spellcheck="false" placeholder="作者 | 年 | 出版社 | 格式（共 N 册），可随手改"></label>
+          </div>
+          <div class="sm-col-head">
+            <span>合集简介正文</span>
             <span class="sm-note" id="smLen"></span>
           </div>
-          <textarea id="smLayout" spellcheck="false" placeholder="勾上左边的分册，这里会自动按顺序排好"></textarea>
+          <textarea id="smLayout" spellcheck="false" placeholder="勾上左边的分册，这里会自动排好各册的简介正文（主标题、副标题在上面单独填）"></textarea>
           <div class="sm-opts">
-            <label title="简介最开头先排合集主标题（册名用 &amp; 连接）和合集副标题，再排册数清单与各册内容"><input type="checkbox" id="smWithHead" checked> 开头排主标题 + 副标题</label>
             <label><input type="checkbox" id="smWithList" checked> 开头列「本合集共 N 册」</label>
             <label><input type="checkbox" id="smWithTitle" checked> 每册前加 [b]书名[/b]</label>
             <label title="每册开头放一张豆瓣封面 [img]…[/img]，转存过图床的用图床地址"><input type="checkbox" id="smWithCover" checked> 带每册海报</label>
@@ -634,7 +641,7 @@
     </div>
     <div class="modal-foot">
       <button class="btn ghost" id="btnSmCancel">取消</button>
-      <button class="btn primary" id="btnSmWrite">写入简介</button>
+      <button class="btn primary" id="btnSmWrite">写入主副标题和简介</button>
     </div>
   </div>
 </div>
