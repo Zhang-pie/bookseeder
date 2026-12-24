@@ -1298,8 +1298,8 @@ async function shotAllPdfGroups() {
  * 认不出来很正常（有的书目录是图片、或者用 01/02 代替书名），这时返回空数组，
  * 让用户自己在抽屉里一行一行填。
  */
-const RD_TOC_MARK = /(^|[\s　])(目\s*录|contents|table of contents)$/i;
-const RD_TOC_STOP = /^(cover|contents|目\s*录|图书在版编目.*|版\s*权(信息|页)?|版权信息|版权页|copyright.*|title page|书名页|目录页|出版信息|内容简介|作者简介|译者简介)$/i;
+const RD_TOC_MARK = /(^|[\s　])(目\s*录|总\s*目\s*录|總\s*目\s*錄|contents|table of contents)$/i;
+const RD_TOC_STOP = /^(cover|contents|目\s*录|总\s*目\s*录|總\s*目\s*錄|封面|封底|书脊|图书在版编目.*|版\s*权(信息|页)?|版权信息|版权页|copyright.*|title page|书名页|目录页|出版信息|内容简介|作者简介|译者简介)$/i;
 /* 版权页那种「书名：xxx」「作者：xxx」「ISBN：xxx」的键值行不是目录项 */
 const RD_TOC_KEYVAL = /^(书\s*名|作\s*者|译\s*者|出版社|出版日期|出版时间|出版年|isbn|定\s*价|字\s*数|开\s*本|印\s*张|装\s*帧|丛书名|丛\s*书|出品方|出品|原作名|页\s*数|版\s*次|印\s*次|上架建议|分类)\s*[:：]/i;
 const RD_CHAPTER = /^第[〇零一二三四五六七八九十百千0-9]{1,5}[章节回卷篇部]/;

@@ -1537,8 +1537,8 @@ function mergeVolumes(items) {
 
 /* 目录里没写章节名的页（Kindle 印成「无标题」）当成空行，不占分册位、不进简介 */
 const SET_NO_NAME = /^(无标题|無標題|未命名|无名|无题|untitled|untitled document|document|正文|全文|text)$/i;
-/* 版权页混进分册清单的「版权信息」「书名：xxx」「作者：xxx」这类行：不是书，直接过滤 */
-const SET_JUNK = /^(版权信息|版权页|版\s*权|copyright.*|图书在版编目.*|出版信息|内容简介|作者简介|译者简介)$/i;
+/* 扉页/版权页/目录页的标题行（总目录、封面、版权信息、书名：xxx 这类）：不是书，直接过滤 */
+const SET_JUNK = /^(版权信息|版权页|版\s*权|copyright.*|图书在版编目.*|出版信息|内容简介|作者简介|译者简介|总\s*目\s*录|總\s*目\s*錄|目\s*录|封面|封底|书脊|书名页|目录页|扉页)$/i;
 const SET_KEYVAL = /^(书\s*名|作\s*者|译\s*者|出版社|出版日期|出版时间|出版年|isbn|定\s*价|字\s*数|开\s*本|印\s*张|装\s*帧|丛书名|丛\s*书|出品方|出品|原作名|页\s*数|版\s*次|印\s*次|上架建议|分类)\s*[:：]/i;
 
 function setItemIsBlank(title) {
