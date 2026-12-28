@@ -1607,6 +1607,49 @@ function setHeadDefaults(g) {
   return { title, subtitle };
 }
 
+/* 点了某册的豆瓣链接后，按各册豆瓣条目重排合集主标题 / 副标题（站点电子书规范）：
+ *   主标题 ＝ 每册「中文名 外文名（豆瓣原作名）」用 & 连接
+ *   副标题 ＝ 作者 | 出版年份 | 出版社 | 文件格式（共 N 册）
+ * 同一字段跨册重复的（比如几册都是鲁迅、同一家出版社、同一年）只留一次，不重复写 */
+function setHeadByMeta(g) {
+  if (!g) return { title: '', subtitle: '' };
+  const books = Array.isArray(g.setBooks) ? g.setBooks : [];
+  const pushUniq = (arr, seen, val) => {
+    const s = String(val || '').trim();
+    if (!s) return;
+    const k = s.toLowerCase();
+    if (seen.has(k)) return;
+    seen.add(k);
+    arr.push(s);
+  };
+  const titles = [], seenT = new Set();
+  const authors = [], seenA = new Set();
+  const years = [], seenY = new Set();
+  const pubs = [], seenP = new Set();
+  books.forEach((b) => {
+    const m = b.m || {};
+    /* 中文名：豆瓣词条名（有副标题按单册命名惯例接上），没抓到条目的册用分册名 */
+    let cn = String(m.title || b.t || '').trim();
+    if (m.subtitle && cn && !cn.includes(m.subtitle)) cn += '：' + m.subtitle;
+    const foreign = String(m.original || '').trim();
+    const one = cn + (foreign && !cn.toLowerCase().includes(foreign.toLowerCase()) ? (cn ? ' ' : '') + foreign : '');
+    pushUniq(titles, seenT, one);
+    const au = Array.isArray(m.authors) ? m.authors : String(m.authors || '').split(/\s*\/\s*/);
+    au.forEach(a => { const na = normAuthor(a); if (na) pushUniq(authors, seenA, na); });
+    const ym = String(m.year || '').match(/\d{4}/);
+    if (ym) pushUniq(years, seenY, ym[0]);
+    if (m.publisher) pushUniq(pubs, seenP, String(m.publisher).replace(/\s+/g, ' '));
+  });
+  /* 一册豆瓣条目都没有对应字段时，退回本组上的作者 / 出版年 / 出版社 */
+  if (!authors.length) pushUniq(authors, seenA, normAuthor(g.author));
+  if (!years.length) { const ym = String(g.year || '').match(/\d{4}/); if (ym) years.push(ym[0]); }
+  if (!pubs.length) pushUniq(pubs, seenP, String(g.publisher || '').replace(/\s+/g, ' '));
+  const n = books.length || setItemsOn(g).length;
+  const fields = [authors.join(' / '), years.join(' / '), pubs.join(' / '), formatList(g)].filter(Boolean);
+  const sub = fields.join(' | ') + (n ? `（共 ${n} 册）` : '');
+  return { title: titles.join(' & '), subtitle: sub };
+}
+
 function setIntroOpts(g) {
   const o = (g && g.setOpts) || {};
   /* v2 之前「条目信息」默认是关的，老存档里的 false 不是用户选的，统一按新默认（开）算 */
@@ -1780,10 +1823,12 @@ function smMetaLine(b) {
   if (m.publisher) bits.push(m.publisher);
   if (m.rating) bits.push(m.rating + ' 分' + (m.votes ? `（${fmtInt(m.votes)} 人）` : ''));
   const name = m.title ? `词条「${m.title}」` : '豆瓣词条';
+  const dbUrl = String(m.url || (m.id ? `${DOUBAN_API}/subject/${m.id}/` : '')).trim();
   return `<div class="sm-meta${fit ? '' : ' is-off'}">`
     + `<b>${esc(name)}</b>`
     + (bits.length ? ' · ' + esc(bits.join(' · ')) : '')
     + (fit ? '' : '<span class="sm-warn">词条可能不对</span>')
+    + (dbUrl ? `<a href="${esc(dbUrl)}" target="_blank" rel="noreferrer" data-act="fillhead" title="点击打开豆瓣条目，同时按各册豆瓣信息重填合集主标题 / 副标题（重复的作者、年份、出版社自动合并）">豆瓣链接</a>` : '')
     + `<a href="#" data-act="switch">换词条</a>`
     + '</div>';
 }
@@ -2095,6 +2140,7 @@ function bookMetaLite(meta, id) {
     id: id || meta.id || '',
     title: meta.title || '',
     original: meta.original || '',
+    authors: Array.isArray(meta.authors) ? meta.authors.join(' / ') : (meta.authors || ''),
     translators: (meta.translators || []).join(' / '),
     publisher: meta.publisher || '',
     year: meta.year || '',
@@ -5174,6 +5220,16 @@ function bind() {
   $('smList').addEventListener('click', async (e) => {
     const g0 = groupById(SM.gid);
     if (!g0) return;
+
+    /* 「豆瓣链接」：照常在新标签打开豆瓣条目，同时按各册豆瓣信息重填合集主标题 / 副标题（重复字段合并） */
+    const headLink = e.target.closest('a[data-act="fillhead"]');
+    if (headLink) {
+      const d = setHeadByMeta(g0);
+      if ($('smHeadTitle')) $('smHeadTitle').value = d.title;
+      if ($('smHeadSub')) $('smHeadSub').value = d.subtitle;
+      smStatus(`已按豆瓣条目重填合集主标题 / 副标题（${(g0.setBooks || []).length} 册，重复的作者、年份、出版社已合并），点「写入主副标题和简介」生效`);
+      return;
+    }
 
     /* 「换词条」：展开一行输入，填豆瓣链接 / ID / 别名搜 */
     const sw = e.target.closest('a[data-act="switch"]');
