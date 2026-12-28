@@ -1859,14 +1859,19 @@ function smShotHTML(b) {
 
 /* 候选条目列表：封面 + 书名 + 作者/出版社/年份。样式复用抽屉的 .pg-item */
 function smCandHTML(list) {
-  return list.slice(0, 20).map(c => `
-    <button class="pg-item sm-cand" data-act="cand" data-id="${esc(c.id)}" title="选《${esc(c.title || '未命名')}》">
-      ${c.cover ? `<img src="${esc(coverSrc(c.cover))}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : '<span class="pg-item-noimg"></span>'}
-      <span class="pg-item-body">
-        <span class="pg-item-title">${esc(c.title || '未命名')}</span>
-        <span class="pg-item-sub">${esc([c.author, c.publisher, c.year].filter(Boolean).join(' · ') || '—')}</span>
-      </span>
-    </button>`).join('');
+  return list.slice(0, 20).map((c) => {
+    const url = c.id ? `${DOUBAN_API}/subject/${c.id}/` : '';
+    return `<div class="sm-cand-row">
+      <button class="pg-item sm-cand" data-act="cand" data-id="${esc(c.id)}" title="选《${esc(c.title || '未命名')}》用它填这一册（同时重填主副标题）">
+        ${c.cover ? `<img src="${esc(coverSrc(c.cover))}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : '<span class="pg-item-noimg"></span>'}
+        <span class="pg-item-body">
+          <span class="pg-item-title">${esc(c.title || '未命名')}</span>
+          <span class="pg-item-sub">${esc([c.author, c.publisher, c.year].filter(Boolean).join(' · ') || '—')}</span>
+        </span>
+      </button>
+      ${url ? `<a class="sm-cand-link" href="${esc(url)}" target="_blank" rel="noreferrer" title="新标签打开这条豆瓣条目页，核对数据；不会填进这一册">豆瓣链接</a>` : ''}
+    </div>`;
+  }).join('');
 }
 
 /* 把候选 / 提示写进某册的 .sm-cands 区并展开 */
@@ -1877,6 +1882,15 @@ function smShowCands(row, html) {
   box.innerHTML = html || '';
   const sw = row.querySelector('.sm-switch');
   if (sw) sw.hidden = false;
+}
+
+/* 按各册豆瓣条目重填弹窗里的合集主标题 / 副标题输入框（不落库，等点「写入」才生效） */
+function smFillHeadByMeta(g) {
+  if (!g) return null;
+  const d = setHeadByMeta(g);
+  if ($('smHeadTitle')) $('smHeadTitle').value = d.title;
+  if ($('smHeadSub')) $('smHeadSub').value = d.subtitle;
+  return d;
 }
 
 /* 抓一册（q 可以是书名、豆瓣链接 / ID）：覆盖手写正文前先确认，抓完刷新整行与排版 */
@@ -1890,9 +1904,11 @@ async function smGrabOne(g, b, q, btn) {
   smStatus(q ? `按「${q}」抓取这一册…` : `正在抓取「${b.t}」…`);
   try {
     const ok = await grabSetIntro(g, b, q || undefined);
+    /* 抓成功就顺手按最新条目重填合集主标题 / 副标题，不用再去点「豆瓣链接」 */
+    if (ok) smFillHeadByMeta(g);
     if (!ok) smStatus(q ? `「${q}」没找到豆瓣条目` : `「${b.t}」豆瓣没搜到，手动粘贴一下，或点「换词条」搜索`, 'err');
-    else if (!String(b.i || '').trim()) smStatus(`「${b.t}」抓到条目（${(b.m && b.m.title) || ''}），但没有内容简介`, 'warn');
-    else smStatus(`「${b.t}」已抓：${fmtInt(String(b.i).length)} 字 · 条目「${(b.m && b.m.title) || ''}」${metaTitleFits(b.t, b.m && b.m.title) ? '' : '（看着不太像这本书，点「换词条」重搜）'}`);
+    else if (!String(b.i || '').trim()) smStatus(`「${b.t}」抓到条目（${(b.m && b.m.title) || ''}），但没有内容简介；主副标题已重填`, 'warn');
+    else smStatus(`「${b.t}」已抓：${fmtInt(String(b.i).length)} 字 · 条目「${(b.m && b.m.title) || ''}」${metaTitleFits(b.t, b.m && b.m.title) ? '' : '（看着不太像这本书，点「换词条」重搜）'}；主副标题已重填`);
     SM.dirty = false;          // 重抓就是明说要重排
     renderSmList(g);
     rebuildSmLayout(true);
@@ -1938,7 +1954,7 @@ async function smSearchRow(g, b, row) {
       smShowCands(row, `<div class="sm-cands-note">没搜到「${esc(used)}」的豆瓣条目：换个短一点的词再搜，或贴豆瓣链接 / ID</div>`);
       return;
     }
-    smShowCands(row, `<div class="sm-cands-head">「${esc(used)}」找到 ${list.length} 条，点一本用它填这一册：</div>` + smCandHTML(list));
+    smShowCands(row, `<div class="sm-cands-head">「${esc(used)}」找到 ${list.length} 条，点一本用它填这一册（自动重填合集主副标题）；右边的「豆瓣链接」可跳去豆瓣核对数据：</div>` + smCandHTML(list));
   } catch (e) {
     smShowCands(row, `<div class="sm-cands-note">搜索失败：${esc((e && e.message) || String(e))}</div>`);
   } finally {
